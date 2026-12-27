@@ -316,10 +316,31 @@ return {
         T.TriggerLaserCollision(sampleChain, e3)
         e3:TakeDamage(5, DamageFlag.DAMAGE_LASER, { Entity = sampleChain }, 0)
         assert(Wings.GetMarkedCount() == 0, "Chain beams must NEVER re-mark enemies")
+
+        -- Real-engine REPENTOGON / Repentance regression (frames 1..12 post-detonation while 4 chain beams remain live):
+        -- (1) source.Entity = player, extraSource = { Entity = chain } -> must NOT re-mark
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, e3.Type, e3, 5, DamageFlag.DAMAGE_LASER, { Entity = p }, 0, { Entity = sampleChain })
+        assert(Wings.GetMarkedCount() == 0, "Player-attributed DAMAGE_LASER with extraSource={Entity=chain} must NOT re-mark")
+
+        -- (2) source.Entity = player, extraSource = chain (direct entity) -> must NOT re-mark
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, e3.Type, e3, 5, DamageFlag.DAMAGE_LASER, { Entity = p }, 0, sampleChain)
+        assert(Wings.GetMarkedCount() == 0, "Player-attributed DAMAGE_LASER with extraSource=chain must NOT re-mark")
+
+        -- (3) source.Entity = player, extraSource = nil while chain beams are live and no non-chain Brimstone is active -> must NOT re-mark
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, e3.Type, e3, 5, DamageFlag.DAMAGE_LASER, { Entity = p }, 0, nil)
+        assert(Wings.GetMarkedCount() == 0, "Player-attributed DAMAGE_LASER with extraSource=nil after release must NOT re-mark")
+
         p.MoveSpeed = 1.0
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
         assert(approxEqual(p.MoveSpeed, 1.0), "Chain beams must NEVER re-trigger firing speed boost")
         assert(#getChainBeams() == 8, "Chain beams must NEVER trigger secondary detonations")
+
+        -- (4) Contrast: while a non-chain player Brimstone beam IS active, source={Entity=player} DAMAGE_LASER DOES mark
+        local newBeam = T.SpawnLaser(LaserVariant.THICK_RED, p.Position, 0, p, { timeout = 10 })
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, e3.Type, e3, 5, DamageFlag.DAMAGE_LASER, { Entity = p }, 0, nil)
+        assert(Wings.GetMarkedCount() == 1, "Player-attributed DAMAGE_LASER during active non-chain Brimstone must mark enemy")
+        newBeam:Remove()
     end,
 
     test_release_detonation_cooldown_15_frames = function()

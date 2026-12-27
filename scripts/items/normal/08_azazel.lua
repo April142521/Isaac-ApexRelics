@@ -591,7 +591,7 @@ local function onPostLaserCollision(_, laser, collider)
     markEnemy(collider)
 end
 
-local function onEntityTakeDmg(_, entity, _amount, damageFlags, source)
+local function onEntityTakeDmg(_, entity, _amount, damageFlags, source, _countdown, extraSource)
     if inDetonation or entity == nil then
         return nil
     end
@@ -605,11 +605,37 @@ local function onEntityTakeDmg(_, entity, _amount, damageFlags, source)
         return nil
     end
 
+    local extraEnt = nil
+    if extraSource ~= nil then
+        local okRef, refEnt = pcall(function()
+            return extraSource.Entity
+        end)
+        if okRef and refEnt ~= nil then
+            extraEnt = refEnt
+        else
+            extraEnt = extraSource
+        end
+        if isChainLaser(extraEnt) then
+            return nil
+        end
+    end
+
     local owner = nil
     if isLaserEntity(source.Entity) then
         owner = resolveLaserOwner(source.Entity)
     else
         owner = asPlayer(source.Entity)
+        if owner == nil then
+            return nil
+        end
+        if extraEnt ~= nil and isLaserEntity(extraEnt) then
+            local extraOwner = resolveLaserOwner(extraEnt)
+            if extraOwner == nil or not sameEntity(extraOwner, owner) then
+                return nil
+            end
+        elseif not hasActivePlayerBrimstone(owner) then
+            return nil
+        end
     end
     if not hasWings(owner) then
         return nil
