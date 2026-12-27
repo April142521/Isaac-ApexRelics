@@ -130,6 +130,40 @@ local function getEntityKey(entity)
     return nil
 end
 
+local function getEnemyIdentityKey(entity)
+    if entity == nil then
+        return nil
+    end
+    local hash = nil
+    if type(GetPtrHash) == "function" then
+        local ok, h = pcall(GetPtrHash, entity)
+        if ok and type(h) == "number" and h ~= 0 then
+            hash = h
+        end
+    end
+    local seed = nil
+    local okSeed, s = pcall(function()
+        return entity.InitSeed
+    end)
+    if okSeed and type(s) == "number" and s ~= 0 then
+        seed = s
+    end
+    if hash ~= nil and seed ~= nil then
+        return "h:" .. tostring(hash) .. ":s:" .. tostring(seed)
+    elseif hash ~= nil then
+        return "h:" .. tostring(hash)
+    elseif seed ~= nil then
+        return "s:" .. tostring(seed)
+    end
+    local okIdx, idx = pcall(function()
+        return entity.Index
+    end)
+    if okIdx and type(idx) == "number" then
+        return "i:" .. tostring(idx)
+    end
+    return nil
+end
+
 local function getEntityData(entity)
     if not entity or type(entity.GetData) ~= "function" then
         return nil
@@ -409,7 +443,22 @@ local function isObstacleGrid(grid)
         return false
     end
     local stateVal = getGridStateValue(grid)
+    local col = nil
+    if GridCollisionClass ~= nil then
+        local okCol, c = pcall(function()
+            return grid.CollisionClass
+        end)
+        if okCol and type(c) == "number" then
+            col = c
+        end
+    end
     if pitType ~= nil and gridType == pitType then
+        if col ~= nil and col == GridCollisionClass.COLLISION_NONE then
+            return false
+        end
+        if stateVal ~= nil and stateVal ~= 0 then
+            return false
+        end
         return true
     end
     if poopType ~= nil and gridType == poopType then
@@ -424,17 +473,12 @@ local function isObstacleGrid(grid)
     if solidRockTypes[gridType] then
         return stateVal ~= 2
     end
-    if GridCollisionClass ~= nil then
-        local okCol, col = pcall(function()
-            return grid.CollisionClass
-        end)
-        if okCol and type(col) == "number" then
-            if col == GridCollisionClass.COLLISION_PIT then
-                return true
-            end
-            if col == GridCollisionClass.COLLISION_SOLID then
-                return stateVal ~= 2
-            end
+    if col ~= nil and GridCollisionClass ~= nil then
+        if col == GridCollisionClass.COLLISION_PIT then
+            return stateVal == 0
+        end
+        if col == GridCollisionClass.COLLISION_SOLID then
+            return stateVal ~= 2
         end
     end
     return false
@@ -574,7 +618,7 @@ local function OnTearPassThrough(tear, targetOrGrid, kind)
             return { escalated = false, reason = "duplicate_grid", escalations = st.escalations, shardsSpawned = 0 }
         end
     elseif resolvedKind == "enemy" and targetOrGrid ~= nil then
-        enemyKey = getEntityKey(targetOrGrid)
+        enemyKey = getEnemyIdentityKey(targetOrGrid)
         if enemyKey and st.visitedEnemies[enemyKey] then
             return { escalated = false, reason = "duplicate_enemy", escalations = st.escalations, shardsSpawned = 0 }
         end
@@ -823,7 +867,7 @@ local function handleEnemyDeath(entity)
     if not npc then
         return
     end
-    local eKey = getEntityKey(npc)
+    local eKey = getEnemyIdentityKey(npc)
     if eKey and countedDeadKeys[eKey] then
         return
     end

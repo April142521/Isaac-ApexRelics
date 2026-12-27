@@ -420,4 +420,90 @@ return {
         assert(player:GetEffects():GetCollectibleEffectNum(CollectibleType.COLLECTIBLE_HOLY_MANTLE) == 1,
             "Expected Mantle reforge available again after entering a new room")
     end,
+
+    test_reused_ptr_hash_with_new_init_seed_counts_for_fury_kills_and_enemy_escalation = function()
+        local env = setupEnv({ holyMantle = 1 })
+        local player = env.player
+        local room = Game():GetRoom()
+        room:SetClear(false)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+
+        -- Break Mantle -> Nether Fury
+        setMantle(player, 0)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+
+        -- Enemy #1 dies with _ptrHash = 7777, InitSeed = 2001
+        local e1 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(350, 280), 1, { seed = 2001 })
+        e1._ptrHash = 7777
+        e1:Kill()
+        -- Duplicate death callback for enemy #1 (same _ptrHash + InitSeed) must still deduplicate
+        T.FireCallback(ModCallbacks.MC_POST_ENTITY_KILL, e1.Type, e1)
+
+        -- Enemy #2 reuses freed _ptrHash = 7777 with a new InitSeed = 2002
+        local e2 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(360, 280), 1, { seed = 2002 })
+        e2._ptrHash = 7777
+        e2:Kill()
+        assert(player:GetEffects():GetCollectibleEffectNum(CollectibleType.COLLECTIBLE_HOLY_MANTLE) == 0,
+            "Expected no Mantle reforge after 2 unique kills")
+
+        -- Enemy #3 completes the 3-kill reforge
+        local e3 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(370, 280), 1, { seed = 2003 })
+        e3:Kill()
+        assert(player:GetEffects():GetCollectibleEffectNum(CollectibleType.COLLECTIBLE_HOLY_MANTLE) == 1,
+            "Expected enemy reusing freed _ptrHash with distinct InitSeed to count toward 3-kill Mantle reforge")
+
+        -- Same composite identity key behavior applies to st.visitedEnemies during tear escalation
+        local tear = T.SpawnTear(Vector(100, 200), Vector(10, 0), player, {
+            damage = 4.0,
+            scale = 1.0,
+            tearFlags = TearFlags.TEAR_SPECTRAL | TearFlags.TEAR_PIERCING,
+        })
+        local hit1 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(140, 200), 100, { seed = 3001 })
+        hit1._ptrHash = 8888
+        T.FireCallback(ModCallbacks.MC_PRE_TEAR_COLLISION, nil, tear, hit1, false)
+        local dmg1 = tear.CollisionDamage
+        local shards1 = countShards()
+        assert(dmg1 > 4.0, "Expected first enemy hit to escalate tear")
+
+        local hit2 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(180, 200), 100, { seed = 3002 })
+        hit2._ptrHash = 8888
+        T.FireCallback(ModCallbacks.MC_PRE_TEAR_COLLISION, nil, tear, hit2, false)
+        assert(tear.CollisionDamage > dmg1 and countShards() > shards1,
+            "Expected second enemy reusing freed _ptrHash with distinct InitSeed to escalate tear")
+    end,
+
+    test_bridged_filled_pit_does_not_escalate_while_open_pit_does = function()
+        local env = setupEnv({ holyMantle = 0 })
+        local player = env.player
+        local room = Game():GetRoom()
+        room:SetClear(false)
+
+        local filledPitPos = room:GetGridPosition(35)
+        local openPitPos = room:GetGridPosition(36)
+        T.SetGridEntity(35, GridEntityType.GRID_PIT, {
+            state = 1,
+            collisionClass = GridCollisionClass.COLLISION_NONE,
+        })
+        T.SetGridEntity(36, GridEntityType.GRID_PIT, {
+            state = 0,
+            collisionClass = GridCollisionClass.COLLISION_PIT,
+        })
+
+        local tear = T.SpawnTear(filledPitPos, Vector(8, 0), player, {
+            damage = 4.0,
+            scale = 1.0,
+            tearFlags = TearFlags.TEAR_SPECTRAL,
+        })
+
+        -- Filled/bridged pit must NOT escalate or spawn shards
+        T.FireCallback(ModCallbacks.MC_POST_TEAR_UPDATE, nil, tear)
+        assert(tear.CollisionDamage == 4.0 and tear.Scale == 1.0 and countShards() == 0,
+            "Filled/bridged pit (State=1, COLLISION_NONE) must not escalate tear or spawn shards")
+
+        -- Open pit must still escalate normally
+        tear.Position = openPitPos
+        T.FireCallback(ModCallbacks.MC_POST_TEAR_UPDATE, nil, tear)
+        assert(tear.CollisionDamage > 4.0 and tear.Scale > 1.0 and countShards() == 2,
+            "Open pit (State=0, COLLISION_PIT) must escalate tear and spawn shards")
+    end,
 }
