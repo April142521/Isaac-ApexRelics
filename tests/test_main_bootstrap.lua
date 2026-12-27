@@ -11,6 +11,7 @@ local CORE_MODULES = {
     "scripts.core.eid_integration",
     "scripts.core.mcm_config",
     "scripts.items.normal.01_isaac",
+    "scripts.items.normal.02_magdalene",
 }
 
 local function clearModules()

@@ -601,12 +601,16 @@ local function installEnums(profile)
         COLLECTIBLE_BREAKFAST = 25,
         COLLECTIBLE_BOOK_OF_BELIAL = 34,
         COLLECTIBLE_YUM_HEART = 45,
+        COLLECTIBLE_CHARM_VAMPIRE = 62,
+        COLLECTIBLE_BOOK_OF_REVELATIONS = 78,
         COLLECTIBLE_D6 = 105,
         COLLECTIBLE_BRIMSTONE = 118,
         COLLECTIBLE_RAZOR_BLADE = 126,
+        COLLECTIBLE_PRAYER_CARD = 146,
         COLLECTIBLE_SACRED_HEART = 182,
         COLLECTIBLE_D100 = 283,
         COLLECTIBLE_D4 = 284,
+        COLLECTIBLE_THE_JAR = 290,
         COLLECTIBLE_HOLY_MANTLE = 313,
         COLLECTIBLE_GODHEAD = 331,
         COLLECTIBLE_POLAROID = 327,
@@ -866,6 +870,8 @@ local function installEnums(profile)
         CARD_NULL = 0,
         CARD_FOOL = 1,
         CARD_MAGICIAN = 2,
+        CARD_SUN = 19,
+        CARD_QUEEN_OF_HEARTS = 22,
         CARD_HOLY = 51,
         CARD_CHAOS = 42,
         CARD_SOUL_ISAAC = 81,
@@ -1129,6 +1135,8 @@ function MockIsaac.Reset(profile)
         end
     end
     function EntityPlayerMT:CanPickRedHearts() return self._hearts < self._maxHearts end
+    function EntityPlayerMT:CanPickSoulHearts() return (self._maxHearts + self._soulHearts + (self._boneHearts or 0) * 2) < 24 end
+    function EntityPlayerMT:Exists() return not self._removed end
     function EntityPlayerMT:GetActiveItem(slot) return self._activeItems[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
     function EntityPlayerMT:GetActiveCharge(slot) return self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
     function EntityPlayerMT:SetActiveCharge(c, slot) self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] = c end
@@ -1207,6 +1215,7 @@ function MockIsaac.Reset(profile)
     EntityTearMT.__index = EntityTearMT
     function EntityTearMT:GetData() return self._data end
     function EntityTearMT:ToTear() return self end
+    function EntityTearMT:Exists() return not self._removed end
     function EntityTearMT:HasTearFlags(flag) return (self.TearFlags & flag) == flag end
     function EntityTearMT:AddTearFlags(flag) self.TearFlags = self.TearFlags | flag end
     function EntityTearMT:ClearTearFlags(flag) self.TearFlags = self.TearFlags & (~flag) end
@@ -1225,6 +1234,7 @@ function MockIsaac.Reset(profile)
     EntityNPCMT.__index = EntityNPCMT
     function EntityNPCMT:GetData() return self._data end
     function EntityNPCMT:ToNPC() return self end
+    function EntityNPCMT:Exists() return not self._removed end
     function EntityNPCMT:IsBoss() return self._isBoss == true end
     function EntityNPCMT:IsVulnerableEnemy() return not self._dead end
     function EntityNPCMT:IsActiveEnemy() return not self._dead end
@@ -1256,6 +1266,7 @@ function MockIsaac.Reset(profile)
     EntityProjectileMT.__index = EntityProjectileMT
     function EntityProjectileMT:GetData() return self._data end
     function EntityProjectileMT:ToProjectile() return self end
+    function EntityProjectileMT:Exists() return not self._removed end
     function EntityProjectileMT:Die() self:Remove() end
     function EntityProjectileMT:Remove()
         self._removed = true
