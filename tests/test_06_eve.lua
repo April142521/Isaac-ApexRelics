@@ -459,4 +459,116 @@ return {
         assert(persisted.floorRavens == 3, "Real startup order must preserve floorRavens on continue")
         assert(persisted.killCounter == 4, "Real startup order must preserve killCounter on continue")
     end,
+
+    test_cache_sync_after_save_continue_and_glowing_hourglass_rollback = function()
+        local env = setupEnv({ hearts = 8, maxHearts = 8, damage = 4.0 })
+        local p = env.player
+        local baseTps = tpsFromDelay(10.0)
+
+        local fireDelayEvals = 0
+        local tearFlagEvals = 0
+        env.mod:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, function(_, player, flag)
+            if player == p then
+                if flag == CacheFlag.CACHE_FIREDELAY then
+                    fireDelayEvals = fireDelayEvals + 1
+                elseif flag == CacheFlag.CACHE_TEARFLAG then
+                    tearFlagEvals = tearFlagEvals + 1
+                end
+            end
+        end)
+
+        -- Spend 2 half-hearts and save a Glowing Hourglass snapshot (floorRavens = 2)
+        firePlayerDamage(p, 2, DamageFlag.DAMAGE_RED_HEARTS)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_SAVE, nil, 0)
+
+        -- Spend 3 more half-hearts (floorRavens = 5 -> +1.25 TPS & TEAR_PIERCING)
+        T.AdvanceFrames(1)
+        firePlayerDamage(p, 3, DamageFlag.DAMAGE_IV_BAG)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        assert(env.SaveManager.GetRelicData(p, "eve").floorRavens == 5)
+
+        -- Save & Continue: room loads & caches evaluate before MC_POST_GAME_STARTED(true)
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM, nil)
+        p.MaxFireDelay = 10.0
+        p.TearFlags = 0
+        fireDelayEvals = 0
+        tearFlagEvals = 0
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+
+        -- Next MC_POST_PEFFECT_UPDATE must automatically re-sync both caches with no extra spend
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        assert(fireDelayEvals == 1, "Save & Continue must trigger CACHE_FIREDELAY sync, got " .. tostring(fireDelayEvals))
+        assert(tearFlagEvals == 1, "Save & Continue must trigger CACHE_TEARFLAG sync, got " .. tostring(tearFlagEvals))
+        assert(approxEqual(tpsFromDelay(p.MaxFireDelay), baseTps + 1.25),
+            "Save & Continue must restore +1.25 TPS for 5 ravens, got " .. tostring(tpsFromDelay(p.MaxFireDelay)))
+        assert((p.TearFlags & TearFlags.TEAR_PIERCING) == TearFlags.TEAR_PIERCING,
+            "Save & Continue must restore TEAR_PIERCING for 5 ravens")
+
+        -- Wait: a steady frame with unchanged floorRavens must NOT spam cache evaluations
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        assert(fireDelayEvals == 1 and tearFlagEvals == 1,
+            "Steady frame with unchanged floorRavens must not re-evaluate caches")
+
+        -- Glowing Hourglass rollback (within active run): save at 2 -> spend to 5 -> rollback to 2
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM, nil)
+        env.SaveManager.GetRelicData(p, "eve").floorRavens = 2
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_SAVE, nil, 0)
+
+        T.AdvanceFrames(1)
+        firePlayerDamage(p, 3, DamageFlag.DAMAGE_IV_BAG)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        assert(env.SaveManager.GetRelicData(p, "eve").floorRavens == 5)
+        assert((p.TearFlags & TearFlags.TEAR_PIERCING) == TearFlags.TEAR_PIERCING)
+
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_LOAD, nil, 0)
+        assert(env.SaveManager.GetRelicData(p, "eve").floorRavens == 2,
+            "Glowing Hourglass rollback must restore floorRavens = 2")
+        p.MaxFireDelay = 10.0
+        p.TearFlags = 0
+        fireDelayEvals = 0
+        tearFlagEvals = 0
+
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        assert(fireDelayEvals == 1, "Hourglass rollback must trigger CACHE_FIREDELAY sync, got " .. tostring(fireDelayEvals))
+        assert(tearFlagEvals == 1, "Hourglass rollback must trigger CACHE_TEARFLAG sync, got " .. tostring(tearFlagEvals))
+        assert(approxEqual(tpsFromDelay(p.MaxFireDelay), baseTps + 0.50),
+            "Hourglass rollback must sync TPS to +0.50 for 2 ravens, got " .. tostring(tpsFromDelay(p.MaxFireDelay)))
+        assert((p.TearFlags & TearFlags.TEAR_PIERCING) == 0,
+            "Hourglass rollback from 5 -> 2 ravens must drop TEAR_PIERCING")
+    end,
+
+    test_non_enemy_ambient_npcs_do_not_increment_kill_counter = function()
+        local env = setupEnv({ hearts = 4, maxHearts = 6 })
+        local p = env.player
+        local data = env.SaveManager.GetRelicData(p, "eve")
+
+        -- Kill 12 fireplaces (Type 33) and 12 shopkeepers (Type 17)
+        for _ = 1, 12 do
+            local fireplace = T.AddEnemy(33, 0, Vector(400, 260), 10)
+            fireplace:Kill()
+            local shopkeeper = T.AddEnemy(17, 0, Vector(420, 260), 10)
+            shopkeeper:Kill()
+        end
+
+        -- Also verify stone/hazard ambient NPC types are excluded
+        for _, nonEnemyType in ipairs({ 42, 44, 202, 203, 235, 236, 302 }) do
+            local hazard = T.AddEnemy(nonEnemyType, 0, Vector(440, 260), 10)
+            hazard:Kill()
+        end
+
+        assert((data.killCounter or 0) == 0,
+            "Ambient non-enemy NPCs must NOT increment killCounter, got " .. tostring(data.killCounter))
+        assert(p:GetHearts() == 4, "Ambient non-enemy NPCs must NOT refund red hearts")
+        assert(countHalfRedHearts() == 0, "Ambient non-enemy NPCs must NOT drop HEART_HALF")
+    end,
 }

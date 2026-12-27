@@ -33,6 +33,19 @@ local KILLS_PER_HEART_REFUND = 12
 local ADD_HEALTH_RED_FALLBACK = 1
 local ADD_HEALTH_MAX_FALLBACK = 2
 
+local NON_ENEMY_NPC_TYPE_FALLBACKS = {
+    { name = "ENTITY_SHOPKEEPER", id = 17 },
+    { name = "ENTITY_FIREPLACE", id = 33 },
+    { name = "ENTITY_STONEHEAD", id = 42 },
+    { name = "ENTITY_GRIMACE", id = 42 },
+    { name = "ENTITY_POKY", id = 44 },
+    { name = "ENTITY_CONSTANT_STONE_SHOOTER", id = 202 },
+    { name = "ENTITY_BRIMSTONE_HEAD", id = 203 },
+    { name = "ENTITY_GAPING_MAW", id = 235 },
+    { name = "ENTITY_BROKEN_GAPING_MAW", id = 236 },
+    { name = "ENTITY_STONEY", id = 302 },
+}
+
 local RAVEN_GLYPH = "v"
 
 local modRef = nil
@@ -45,6 +58,7 @@ local ravenStates = {}
 local countedDeaths = {}
 local frameSpendState = {}
 local lastNonVoluntaryDmgFrame = {}
+local lastSyncedRavens = {}
 local fallbackRelicData = {}
 local inRavenDamage = false
 
@@ -347,6 +361,7 @@ local function recordVoluntarySpend(player, channel, halfHearts, frame)
     local nextCount = math.min(MAX_RAVENS, current + delta)
     data.floorRavens = nextCount
     if nextCount ~= current then
+        lastSyncedRavens[slotKey] = nextCount
         refreshPlayerCaches(player)
     end
 end
@@ -480,12 +495,34 @@ local function updateRavens(player, slotKey)
     end
 end
 
+local function isNonEnemyNpcType(entityType)
+    if type(entityType) ~= "number" or entityType < 10 then
+        return true
+    end
+    for i = 1, #NON_ENEMY_NPC_TYPE_FALLBACKS do
+        local entry = NON_ENEMY_NPC_TYPE_FALLBACKS[i]
+        local enumVal = (EntityType ~= nil and type(EntityType[entry.name]) == "number")
+            and EntityType[entry.name]
+            or entry.id
+        if entityType == enumVal then
+            return true
+        end
+    end
+    return false
+end
+
 local function isHostileDeadNpc(npc)
     if npc == nil or type(npc.ToNPC) ~= "function" then
         return false
     end
     local okNpc, casted = pcall(npc.ToNPC, npc)
     if not okNpc or casted == nil then
+        return false
+    end
+    local okType, eType = pcall(function()
+        return casted.Type
+    end)
+    if not okType or isNonEnemyNpcType(eType) then
         return false
     end
     if EntityFlag ~= nil and EntityFlag.FLAG_FRIENDLY ~= nil and hasEntityFlag(casted, EntityFlag.FLAG_FRIENDLY) then
@@ -585,6 +622,7 @@ end
 
 local function onPostGameStarted(_, isContinued)
     resetTransientRoomState()
+    lastSyncedRavens = {}
     if isContinued ~= true then
         fallbackRelicData = {}
     end
@@ -600,6 +638,7 @@ end
 
 local function onPostNewLevel()
     resetTransientRoomState()
+    lastSyncedRavens = {}
     fallbackRelicData.floorRavens = 0
 
     local game = getGame()
@@ -613,6 +652,7 @@ local function onPostNewLevel()
             local data = getRelicData(p)
             data.floorRavens = 0
             if hasCore(p) then
+                lastSyncedRavens[getSlotKey(p)] = 0
                 refreshPlayerCaches(p)
             end
         end
@@ -674,7 +714,13 @@ local function onPostPeffectUpdate(_, player)
         ravenStates[slotKey] = nil
         frameSpendState[slotKey] = nil
         lastNonVoluntaryDmgFrame[slotKey] = nil
+        lastSyncedRavens[slotKey] = nil
         return
+    end
+    local currentRavens = getFloorRavens(player)
+    if lastSyncedRavens[slotKey] ~= currentRavens then
+        lastSyncedRavens[slotKey] = currentRavens
+        refreshPlayerCaches(player)
     end
     updateRavens(player, slotKey)
 end
@@ -841,6 +887,7 @@ function CoreOfTheForbidden.Init(mod, ctx)
     UtilsRef = (ctx and ctx.Utils) or defaultUtils
 
     resetTransientRoomState()
+    lastSyncedRavens = {}
     fallbackRelicData = {}
 
     if not modRef or type(modRef.AddCallback) ~= "function" then
