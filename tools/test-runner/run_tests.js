@@ -33,7 +33,8 @@ function parseArgs(argv) {
         const testsDir = path.join(MOD_ROOT, "tests");
         if (fs.existsSync(testsDir)) {
             const entries = fs.readdirSync(testsDir)
-                .filter((name) => name.endsWith("_spec.lua"))
+                .filter((name) => name !== "mock_isaac.lua"
+                    && ((name.startsWith("test_") && name.endsWith(".lua")) || name.endsWith("_spec.lua")))
                 .sort();
             for (const entry of entries) {
                 files.push(path.join("tests", entry));
@@ -41,11 +42,22 @@ function parseArgs(argv) {
         }
     }
 
-    if (files.length === 0) {
+    const seen = new Set();
+    const dedupedFiles = [];
+    for (const file of files) {
+        const absKey = path.resolve(MOD_ROOT, file);
+        const normKey = process.platform === "win32" ? absKey.toLowerCase() : absKey;
+        if (!seen.has(normKey)) {
+            seen.add(normKey);
+            dedupedFiles.push(file);
+        }
+    }
+
+    if (dedupedFiles.length === 0) {
         throw new Error("No test files specified. Usage: node tools/test-runner/run_tests.js [--profile 1.0.12e|repentance_plus] <test_file.lua ...|--all>");
     }
 
-    return { profile, files };
+    return { profile, files: dedupedFiles };
 }
 
 function luaQuote(str) {

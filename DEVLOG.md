@@ -1,0 +1,23 @@
+# Apex Relics 开发与排错日志
+
+## 已知坑与约束
+
+1. `content/items.xml` 必须内联声明 `quality="4"`、`tags="quest"` 与 `cache="all"` 且省略手动 `id`，禁止再创建已废弃的 `content/items_metadata.xml`（`tags="quest"` 可阻止死证原生池污染）。
+2. `content/itempools.xml` 必须保持空节点 `<itempools />`，34 件遗物仅通过运行时底座升阶、妈妈终焉祭坛与死证维度注入生成。
+3. `content/giantbook.xml` 必须使用原版 `<giantbook anm2root="gfx/ui/giantbook/"><entry .../></giantbook>` 结构并省略手动 `id`，否则 `Isaac.GetGiantBookIdByName` 无法解析。
+4. EID 的 `EID:addIcon` 真实签名为 8 参数 `(shortcut, anim, frame, width, height, leftOffset, topOffset, sprite)`，参数错误会导致 `[Q5]` 徽标不显示。
+5. ANM2 的 `Sprite:SetFrame` 按完整时间轴帧数取模而非关键帧数量索引，否则光环与祭坛动画帧会被提前截断。
+6. 实体跟踪与存活校验必须用 `GetPtrHash` + `Exists()` 而非直接以 userdata 对象引用做表键，避免 Lua 包装表变化导致去重失效或误判死实体。
+7. 红心上限判定必须使用 `GetEffectiveMaxHearts()`（计入骨心容器 ×2），否则带骨心角色满红心时会被误判为未满血。
+8. 妈妈终焉祭坛 Boss 房判定必须同时包含 Depths 妈妈（`BossType = 6`）与陵墓妈妈（`BossType = 89`），并排除贪婪与回溯（Ascent）模式。
+9. Repentance+ 中 `MC_POST_TRIGGER_COLLECTIBLE_REMOVED` 新增第 4 参数 `isWisp`，必须忽略 `isWisp == true` 以防所罗门鬼火销毁触发被动铭刻。
+10. 药丸 `PillColor` 巨型马药丸带有 `PILL_GIANT_FLAG = 2048` 高位标记，判断金药丸前需先用 `% 2048` 剥离标记位。
+11. 圣斗篷碎裂必须通过帧间 `GetCollectibleEffectNum(COLLECTIBLE_HOLY_MANTLE)` 跌落检测而非受击前回调，`DAMAGE_IGNORE_ARMOR` 为 `1 << 30`。
+12. 离线测试引擎 `fengari` 仅支持 32 位有符号整数移位且 JSON 会将数字键转为字符串，位运算需避开 `>=31` 位移并用 `tostring(id)` 做存档字典键。
+
+## 变更与排错记录
+
+- **2026-12-27｜Phase 0+1 垂直切片交付（v0.1.0）**
+  - 完成 REPENTOGON `1.0.12e` 与 `Rep+` 双版本核心框架（`compat`、`registry`、`save_manager`、`pool_manager`、`altar_manager`、`q5_vfx`、`eid_integration`、`mcm_config`）、34 件像素资产及 6 个首批遗物（#1 以撒、#2 抹大拉、#11 游魂、#18 里以撒、#20 里该隐、#28 里游魂）。
+  - 修复 `run_tests.js --all` 发现规则以覆盖全部 `test_*.lua` 与 `*_spec.lua` 并去重，新增 `tests/test_e2e_vertical_slice.lua` 端到端回归与 `build.ps1` 发布打包校验。
+  - 关键产物：`main.lua`、`scripts/core/*.lua`、`scripts/items/{normal,tainted}/*.lua`、`build.ps1`、`../archives/ApexRelics-v0.1.0-vertical-slice.zip`。
