@@ -296,10 +296,12 @@ local function registerAltarModifier()
             if descObj.ObjType ~= EntityType.ENTITY_PICKUP or descObj.ObjVariant ~= PickupVariant.PICKUP_COLLECTIBLE then
                 return false
             end
-            local data = getPickupData(descObj.Entity)
-            return data ~= nil and data.ApexIsAltar == true and data.ApexAltarPaid ~= true
+            return AltarManager.IsUnpaidAltarPickup(descObj.Entity)
         end,
         function(descObj)
+            if not AltarManager.IsUnpaidAltarPickup(descObj.Entity) then
+                return descObj
+            end
             local data = getPickupData(descObj.Entity)
             if not data then
                 return descObj

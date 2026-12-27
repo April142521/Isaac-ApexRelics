@@ -14,8 +14,16 @@
 10. 药丸 `PillColor` 巨型马药丸带有 `PILL_GIANT_FLAG = 2048` 高位标记，判断金药丸前需先用 `% 2048` 剥离标记位。
 11. 圣斗篷碎裂必须通过帧间 `GetCollectibleEffectNum(COLLECTIBLE_HOLY_MANTLE)` 跌落检测而非受击前回调，`DAMAGE_IGNORE_ARMOR` 为 `1 << 30`。
 12. 离线测试引擎 `fengari` 仅支持 32 位有符号整数移位且 JSON 会将数字键转为字符串，位运算需避开 `>=31` 位移并用 `tostring(id)` 做存档字典键。
+13. `pickup:GetData()` 在退出/重进房间与 Save & Continue 后清空，未付费祭坛与自然底座归属必须以 `tostring(InitSeed)` 持久化至 `SaveManager` 并在初始化/碰撞/渲染时还原。
+14. `MC_PRE_PICKUP_MORPH` 返回表须严格为 3 项 `{type, variant, subType}`（禁止尾随 `nil` 触发 `lua_rawlen` 异常），`PoolManager` 以 `CallbackPriority.LATE` 注册避免抢先截断创世之骰。
+15. 屏幕渲染坐标须用 `WorldToScreen(pos) + renderOffset - room:GetRenderScrollOffset()` 并跳过 `RENDER_WATER_REFLECT`，`Isaac.Spawn(ENTITY_TEAR)` 需显式设 `Height = -23.75` 防落地即碎。
 
 ## 变更与排错记录
+
+- **2026-12-27｜最终审查修复波次（3 Critical + 7 Important）**
+  - 修复祭坛/自然底座 `GetData()` 跨房与读档丢失、莉莉丝梦魔/游魂斗篷误献祭、里该隐长按 8→0 合成与 `GetBagOfCraftingContent()` 被遮蔽等 3 项严重缺陷。
+  - 修复滚屏渲染偏移与水面倒影跳过、祭坛符文 Z-Order、光环 ANM2 旋转抖动、`MC_PRE_PICKUP_MORPH` 3 元素返回与优先级、骰子房 0-indexed `DICE_FLOOR`、跨角色遗物收集守卫、消弹 `Remove()`、生成泪 `Height` 及 `build.ps1` POSIX ZIP 校验。
+  - 双版本全量验证通过：`validate_mod.py`、`1.0.12e`（130/130）、`repentance_plus`（130/130）与 `build.ps1`（64/64 POSIX 项）。
 
 - **2026-12-27｜Phase 0+1 垂直切片交付（v0.1.0）**
   - 完成 REPENTOGON `1.0.12e` 与 `Rep+` 双版本核心框架（`compat`、`registry`、`save_manager`、`pool_manager`、`altar_manager`、`q5_vfx`、`eid_integration`、`mcm_config`）、34 件像素资产及 6 个首批遗物（#1 以撒、#2 抹大拉、#11 游魂、#18 里以撒、#20 里该隐、#28 里游魂）。

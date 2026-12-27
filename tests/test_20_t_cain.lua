@@ -682,4 +682,116 @@ return {
         local data = env.SaveManager.GetRelicData(bystander, "t_cain")
         assert((data.overclockCount or 0) == 0, "Bystander without Philosopher's Crucible must not trigger Overclock Alchemy")
     end,
+
+    test_real_hold_to_craft_8_to_0_transition_without_pre_use_item = function()
+        local env = setupEnv()
+        local player = env.player
+
+        -- Fill GetBagOfCraftingContent() with 8 pickups (weight = 2+2+3 = 7) and set expected craft output
+        player:SetBagOfCraftingContent({
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_GIGA_BOMB,   -- 3
+            BagOfCraftingPickup.BOC_PENNY,
+            BagOfCraftingPickup.BOC_PENNY,
+            BagOfCraftingPickup.BOC_PENNY,
+            BagOfCraftingPickup.BOC_PENNY,
+            BagOfCraftingPickup.BOC_PENNY,
+        })
+        player:SetBagOfCraftingOutput(CollectibleType.COLLECTIBLE_SACRED_HEART)
+
+        -- Simulate 35 frames of holding Bag of Crafting WITHOUT any same-frame MC_PRE_USE_ITEM
+        for _ = 1, 35 do
+            T.AdvanceFrames(1)
+            T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        end
+
+        -- Picking up an unrelated pedestal while bag is STILL full (8 slots) must NOT trigger Overclock Alchemy
+        player:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true)
+        local data = env.SaveManager.GetRelicData(player, "t_cain")
+        assert((data.overclockCount or 0) == 0, "Unrelated pickup while bag is still 8/8 must not trigger Overclock")
+
+        -- Bag completes craft: empties 8 -> 0 and grants Sacred Heart (no MC_PRE_USE_ITEM!)
+        player:SetBagOfCraftingContent({})
+        player:SetBagOfCraftingOutput(0)
+
+        -- Mismatched itemId when prevOutput > 0 must NOT trigger or consume the snapshot
+        player:AddCollectible(CollectibleType.COLLECTIBLE_INNER_EYE, 0, true)
+        assert((data.overclockCount or 0) == 0, "Item not matching prevOutput must not trigger Overclock")
+
+        -- Matching crafted output triggers lossless Overclock Alchemy
+        player:AddCollectible(CollectibleType.COLLECTIBLE_SACRED_HEART, 0, true)
+        assert(player:HasCollectible(CollectibleType.COLLECTIBLE_SACRED_HEART), "Crafted Sacred Heart must stay intact")
+        assert(data.overclockCount == 1, "Hold-to-craft 8->0 transition must trigger Overclock Alchemy once")
+        assert(data.totalRareWeight == 7, "Expected full 8-slot rareWeight=7, got " .. tostring(data.totalRareWeight))
+
+        -- Subsequent pickup must not double-trigger (snapshot cleared once consumed)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_POLYPHEMUS, 0, true)
+        assert(data.overclockCount == 1, "Consumed 8->0 snapshot must not double-trigger")
+    end,
+
+    test_preexisting_bag_content_not_shadowed_and_wide_absorb_window = function()
+        local env = setupEnv()
+        local player = env.player
+        local hasRepPlus = env.Compat.HasCallback("MC_POST_ADD_TO_BAG_OF_CRAFTING")
+
+        -- Pre-existing 7 rare pickups already in GetBagOfCraftingContent() (e.g. before relic pickup or after Save & Continue)
+        local fullContent = {
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_BLACK_HEART, -- 2
+            BagOfCraftingPickup.BOC_PENNY,       -- 0 (8th slot just added)
+        }
+        player:SetBagOfCraftingContent(fullContent)
+
+        -- 1 new penny added via MC_POST_ADD_TO_BAG_OF_CRAFTING (or MC_POST_ENTITY_REMOVE on 1.0.12e)
+        local penny = T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(330, 280))
+        if hasRepPlus then
+            T.FireCallback(ModCallbacks.MC_POST_ADD_TO_BAG_OF_CRAFTING, penny.Variant, player, penny)
+        else
+            penny:GetData().ApexTransmuted = true
+            fireBagUse(player, makeRng(901))
+            T.FireCallback(ModCallbacks.MC_POST_ENTITY_REMOVE, EntityType.ENTITY_PICKUP, penny)
+        end
+
+        fireBagPreUse(player, makeRng(902))
+        player:AddCollectible(CollectibleType.COLLECTIBLE_POLYPHEMUS, 0, true)
+        fireBagUse(player, makeRng(902))
+
+        local data = env.SaveManager.GetRelicData(player, "t_cain")
+        assert(data.overclockCount == 1, "Craft with 7 pre-existing rare + 1 new penny must trigger Overclock Alchemy")
+        assert(data.totalRareWeight == 14,
+            "GetBagOfCraftingContent() must take priority over partial bagBufferByPlayer (expected 14, got " .. tostring(data.totalRareWeight) .. ")")
+
+        -- Verify widened ABSORB_WINDOW_FRAMES (16 frames) on 1.0.12e absorber fallback
+        if not hasRepPlus then
+            player:SetBagOfCraftingContent({})
+            local delayedPickups = {
+                T.SpawnPickup(PickupVariant.PICKUP_HEART, HeartSubType.HEART_BLACK, Vector(340, 280)), -- 2
+                T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(340, 280)),
+                T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(340, 280)),
+                T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(340, 280)),
+                T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(340, 280)),
+                T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(340, 280)),
+                T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(340, 280)),
+                T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(340, 280)),
+            }
+            for _, p in ipairs(delayedPickups) do
+                p:GetData().ApexTransmuted = true
+            end
+            fireBagUse(player, makeRng(903))
+            T.AdvanceFrames(12)
+            for _, p in ipairs(delayedPickups) do
+                T.FireCallback(ModCallbacks.MC_POST_ENTITY_REMOVE, EntityType.ENTITY_PICKUP, p)
+            end
+            fireBagPreUse(player, makeRng(904))
+            player:AddCollectible(CollectibleType.COLLECTIBLE_SACRED_HEART, 0, true)
+            assert(data.overclockCount == 2 and data.totalRareWeight == 16,
+                "Expected 12-frame delayed pickup absorption to succeed within widened 16-frame swing window")
+        end
+    end,
 }

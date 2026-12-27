@@ -562,6 +562,8 @@ local function spawnSpectralShards(tear, spawner)
             end
             shard.CollisionDamage = shardDamage
             shard.Scale = shardScale
+            shard.Height = (tear.Height and tear.Height < -10) and tear.Height or -23.75
+            shard.FallingSpeed = math.min(0, tear.FallingSpeed or 0)
             if type(shard.AddTearFlags) == "function" and TearFlags ~= nil then
                 if TearFlags.TEAR_SPECTRAL ~= nil then
                     shard:AddTearFlags(TearFlags.TEAR_SPECTRAL)

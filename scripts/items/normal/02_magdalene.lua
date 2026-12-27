@@ -371,11 +371,34 @@ local function damageNpc(npc, amount, sourceRef)
     return ok == true
 end
 
+local function isFriendlyProjectile(ent)
+    if not ent then
+        return false
+    end
+    if EntityFlag ~= nil and EntityFlag.FLAG_FRIENDLY ~= nil and type(ent.HasEntityFlags) == "function" then
+        local ok, friendly = pcall(ent.HasEntityFlags, ent, EntityFlag.FLAG_FRIENDLY)
+        if ok and friendly == true then
+            return true
+        end
+    end
+    local proj = (type(ent.ToProjectile) == "function") and ent:ToProjectile() or ent
+    if proj and ProjectileFlags ~= nil and ProjectileFlags.CANT_HIT_PLAYER ~= nil then
+        if type(proj.HasProjectileFlags) == "function" then
+            local ok, cantHit = pcall(proj.HasProjectileFlags, proj, ProjectileFlags.CANT_HIT_PLAYER)
+            if ok and cantHit == true then
+                return true
+            end
+        elseif type(proj.ProjectileFlags) == "number" then
+            if (proj.ProjectileFlags & ProjectileFlags.CANT_HIT_PLAYER) ~= 0 then
+                return true
+            end
+        end
+    end
+    return false
+end
+
 local function removeProjectile(proj)
-    if type(proj.Die) == "function" then
-        pcall(proj.Die, proj)
-        return true
-    elseif type(proj.Remove) == "function" then
+    if type(proj.Remove) == "function" then
         pcall(proj.Remove, proj)
         return true
     end
@@ -447,7 +470,9 @@ local function TriggerCrimsonRing(player)
             local pos = getEntityPosition(ent)
             if pos and pos:Distance(playerPos) <= radius then
                 if EntityType ~= nil and ent.Type == EntityType.ENTITY_PROJECTILE then
-                    projectiles[#projectiles + 1] = ent
+                    if not isFriendlyProjectile(ent) then
+                        projectiles[#projectiles + 1] = ent
+                    end
                 else
                     local npc = isVulnerableActiveEnemy(ent)
                     if npc then

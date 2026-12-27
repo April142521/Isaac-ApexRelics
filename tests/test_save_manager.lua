@@ -390,4 +390,39 @@ return {
         }
         assert(SaveManager.GetPlayerSlotKey(bare) == "k:magdalene")
     end,
+
+    ["unpaidAltars and naturalPedestals persist across Save and Continue, roll back on Hourglass, sanitize, and reset on R Key"] = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local SaveManager, mod = setupSaveManager()
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local run = SaveManager.GetRunState()
+        run.unpaidAltars["5001"] = { slotKey = "p0", relicKey = "isaac", itemId = 733 }
+        run.naturalPedestals["6001"] = { slotKey = "p0", relicKey = "isaac", itemId = 733 }
+
+        -- Glowing Hourglass snapshot before adding second altar
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_SAVE, nil, 0)
+        run.unpaidAltars["5002"] = { slotKey = "p1", relicKey = "magdalene", itemId = 734 }
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_LOAD, nil, 0)
+        assert(SaveManager.GetRunState().unpaidAltars["5001"] ~= nil)
+        assert(SaveManager.GetRunState().unpaidAltars["5002"] == nil, "Hourglass rewind must roll back unpaidAltars")
+
+        -- Save & Continue round-trip (plus malformed entry sanitization check)
+        SaveManager.GetRunState().unpaidAltars["bad"] = { slotKey = "", relicKey = "isaac", itemId = -1 }
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        local SaveManager2 = loadFresh("scripts.core.save_manager")
+        SaveManager2.Init(RegisterMod(mod.Name, 1))
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+
+        local restored = SaveManager2.GetRunState()
+        assert(restored.unpaidAltars["5001"] ~= nil and restored.unpaidAltars["5001"].slotKey == "p0")
+        assert(restored.unpaidAltars["bad"] == nil, "Malformed unpaidAltars entry must be sanitized away")
+        assert(restored.naturalPedestals["6001"] ~= nil and restored.naturalPedestals["6001"].itemId == 733)
+
+        -- R Key clears unpaidAltars and naturalPedestals
+        p1:UseActiveItem(CollectibleType.COLLECTIBLE_R_KEY)
+        assert(next(SaveManager2.GetRunState().unpaidAltars) == nil, "R Key must reset unpaidAltars")
+        assert(next(SaveManager2.GetRunState().naturalPedestals) == nil, "R Key must reset naturalPedestals")
+    end,
 }

@@ -296,6 +296,8 @@ return {
         local t = tears[1]
         assert(t:HasTearFlags(TearFlags.TEAR_HOMING), "Echo Core tear must have TEAR_HOMING")
         assert(t:HasTearFlags(TearFlags.TEAR_SPECTRAL), "Echo Core tear must have TEAR_SPECTRAL")
+        assert(t.Height <= -20, "Echo Core tear must spawn at airborne Height <= -20 (-23.75), got " .. tostring(t.Height))
+        assert(t.FallingSpeed == -2.0, "Echo Core tear FallingSpeed must be -2.0, got " .. tostring(t.FallingSpeed))
         assert(t.Position:Distance(player.Position) > 10, "Echo Core tear must originate from orbital offset around player")
         local toNear = (nearEnemy.Position - t.Position):Normalized()
         local velDir = t.Velocity:Normalized()
@@ -409,6 +411,38 @@ return {
         end
         T.FireCallback(ModCallbacks.MC_POST_PLAYER_RENDER, player.Variant, player, Vector(0, 0))
         T.FireCallback(ModCallbacks.MC_POST_PLAYER_RENDER, player.Variant, player, nil)
+
+        -- Scrolled-room offset and RENDER_WATER_REFLECT skip verification
+        local env2 = setupEnv()
+        local p2 = env2.player
+        p2:AddCollectible(Q3_A_ID, 0, true)
+        p2:RemoveCollectible(Q3_A_ID)
+
+        local renderedPositions = {}
+        local origSprite = _G.Sprite
+        _G.Sprite = setmetatable({}, {
+            __call = function()
+                local s = origSprite()
+                local origRender = s.Render
+                function s:Render(pos)
+                    origRender(self, pos)
+                    table.insert(renderedPositions, Vector(pos.X, pos.Y))
+                end
+                return s
+            end,
+        })
+
+        T.SetRenderScrollOffset(Vector(25, 12))
+        T.SetRenderMode(RenderMode.RENDER_NORMAL)
+        T.FireCallback(ModCallbacks.MC_POST_PLAYER_RENDER, p2.Variant, p2, Vector(40, 20))
+        assert(#renderedPositions == 1, "Expected 1 Echo Core rendered")
+        -- Expected: playerPos(320,280) + orbital(38, 0) + renderOffset(40, 20) - scrollOffset(25, 12) = (373, 288)
+        assert(math.abs(renderedPositions[1].X - 373) < 1e-4 and math.abs(renderedPositions[1].Y - 288) < 1e-4,
+            "Expected orbital at scrolled screenPos (373, 288), got " .. tostring(renderedPositions[1]))
+
+        T.SetRenderMode(RenderMode.RENDER_WATER_REFLECT)
+        T.FireCallback(ModCallbacks.MC_POST_PLAYER_RENDER, p2.Variant, p2, Vector(40, 20))
+        assert(#renderedPositions == 1, "Echo Core rendering must skip RENDER_WATER_REFLECT")
     end,
 
     test_wisp_removal_is_ignored_on_rep_plus = function()

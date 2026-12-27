@@ -12,6 +12,7 @@ local MAX_QUALITY_FLOOR = 4
 local BOSS_NOHIT_CHARGE_REFUND = 3
 local MAX_SAMPLE_ATTEMPTS = 24
 local DICE_TRIGGER_RADIUS = 52
+local DICE_FLOOR_TRIGGER_RADIUS = 75
 local DEFAULT_SLOT_RESTOCK_MACHINE = 10
 local DEFAULT_EFFECT_DICE_FLOOR = 76
 local DEFAULT_BREAKFAST_ID = 25
@@ -30,6 +31,7 @@ local modRef = nil
 local CompatRef = nil
 local RegistryRef = nil
 local SaveManagerRef = nil
+local PoolManagerRef = nil
 
 local allowedRerollItems = {}
 local excludedRerollItems = {}
@@ -497,23 +499,15 @@ local function getDiceRoomKey(level, desc)
     return tostring(stage) .. ":" .. tostring(stageType) .. ":" .. tostring(dim) .. ":" .. tostring(roomIdx)
 end
 
-local function isDiceFloorSpent()
-    if Isaac == nil or type(Isaac.FindByType) ~= "function" or EntityType == nil or EntityType.ENTITY_EFFECT == nil then
+local function isDiceFloorEffectSpent(eff)
+    if not eff or type(eff.GetSprite) ~= "function" then
         return false
     end
-    local effects = Isaac.FindByType(EntityType.ENTITY_EFFECT, getDiceFloorVariant())
-    if type(effects) ~= "table" then
-        return false
-    end
-    for _, eff in ipairs(effects) do
-        if eff and type(eff.GetSprite) == "function" then
-            local okSpr, spr = pcall(eff.GetSprite, eff)
-            if okSpr and spr and type(spr.GetAnimation) == "function" then
-                local okAnim, anim = pcall(spr.GetAnimation, spr)
-                if okAnim and (anim == "Used" or anim == "Empty" or anim == "Broken") then
-                    return true
-                end
-            end
+    local okSpr, spr = pcall(eff.GetSprite, eff)
+    if okSpr and spr and type(spr.GetAnimation) == "function" then
+        local okAnim, anim = pcall(spr.GetAnimation, spr)
+        if okAnim and (anim == "Used" or anim == "Empty" or anim == "Broken") then
+            return true
         end
     end
     return false
@@ -533,24 +527,49 @@ local function isActiveDiceRoomTrigger()
         return false
     end
     local desc = level:GetCurrentRoomDesc()
-    local subtype = desc and desc.Data and desc.Data.Subtype
-    if subtype ~= 4 and subtype ~= 6 then
-        return false
-    end
-    if isDiceFloorSpent() then
-        return false
-    end
     local roomKey = getDiceRoomKey(level, desc)
     local currentFrame = getFrameCount()
     local consumedFrame = diceRoomConsumed[roomKey]
     if consumedFrame ~= nil and consumedFrame ~= currentFrame then
         return false
     end
+
+    local holders = findGenesisDieHolders()
+    if #holders == 0 then
+        return false
+    end
+
+    local effects = nil
+    if Isaac ~= nil and type(Isaac.FindByType) == "function" and EntityType ~= nil and EntityType.ENTITY_EFFECT ~= nil then
+        effects = Isaac.FindByType(EntityType.ENTITY_EFFECT, getDiceFloorVariant())
+    end
+
+    if type(effects) == "table" and #effects > 0 then
+        -- Real Dice Room floor effect uses 0-indexed SubType: 3 = 4-pip, 5 = 6-pip (0/1/2/4 = 1/2/3/5-pip).
+        for _, eff in ipairs(effects) do
+            if eff and not isDiceFloorEffectSpent(eff) and (eff.SubType == 3 or eff.SubType == 5) and eff.Position ~= nil then
+                for _, holder in ipairs(holders) do
+                    if holder.Position and type(holder.Position.Distance) == "function"
+                        and holder.Position:Distance(eff.Position) <= DICE_FLOOR_TRIGGER_RADIUS then
+                        diceRoomConsumed[roomKey] = currentFrame
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    -- Fallback for offline mocks where no DICE_FLOOR effect entity is spawned.
+    local subtype = desc and desc.Data and desc.Data.Subtype
+    if subtype ~= 4 and subtype ~= 6 then
+        return false
+    end
     local center = type(room.GetCenterPos) == "function" and room:GetCenterPos() or nil
     if not center then
         return false
     end
-    for _, holder in ipairs(findGenesisDieHolders()) do
+    for _, holder in ipairs(holders) do
         if holder.Position and type(holder.Position.Distance) == "function" and holder.Position:Distance(center) <= DICE_TRIGGER_RADIUS then
             diceRoomConsumed[roomKey] = currentFrame
             return true
@@ -792,7 +811,7 @@ local function onUseCard(_, cardId, player)
     return nil
 end
 
-local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, keepSeed, ignoreModifiers)
+local function onPrePickupMorph(_, pickup, eType, variant, subType, _keepPrice, _keepSeed, _ignoreModifiers)
     if isReplacing then
         return nil
     end
@@ -812,7 +831,8 @@ local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, k
     if type(oldId) ~= "number" or oldId <= 0 or type(newId) ~= "number" or newId <= 0 or oldId == newId then
         return nil
     end
-    if isApexPedestal(pickup) or (RegistryRef ~= nil and RegistryRef.IsApexRelic(newId)) then
+    -- Always defer existing Apex pedestals to PoolManager (which blocks morphing them).
+    if isApexPedestal(pickup) then
         return nil
     end
 
@@ -820,6 +840,22 @@ local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, k
     local holders = getActiveRerollHolders()
     if not holders or #holders == 0 then
         return nil
+    end
+
+    local sanitizedId = newId
+    local wasForeignApex = false
+    if RegistryRef ~= nil and RegistryRef.IsApexRelic(newId) then
+        wasForeignApex = true
+        if PoolManagerRef ~= nil and type(PoolManagerRef.SanitizeMorph) == "function" then
+            local redirected = PoolManagerRef.SanitizeMorph(pickup, newId)
+            if type(redirected) == "number" and redirected > 0 then
+                sanitizedId = redirected
+            else
+                sanitizedId = getBreakfastId()
+            end
+        else
+            sanitizedId = getBreakfastId()
+        end
     end
 
     local maxFloor = 0
@@ -831,16 +867,20 @@ local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, k
     end
 
     isReplacing = true
-    local ok, replacement = pcall(pickFloorReplacement, holders[1], pickup, oldId, newId, maxFloor)
+    local ok, replacement = pcall(pickFloorReplacement, holders[1], pickup, oldId, sanitizedId, maxFloor)
     isReplacing = false
-    if ok and type(replacement) == "number" and replacement > 0 and replacement ~= newId then
+    local finalSubType = nil
+    if ok and type(replacement) == "number" and replacement > 0 then
+        finalSubType = replacement
+    elseif wasForeignApex then
+        finalSubType = sanitizedId
+    end
+
+    if finalSubType ~= nil and finalSubType ~= newId then
         return {
             (eType ~= nil) and eType or pickup.Type,
             targetVariant,
-            replacement,
-            keepPrice,
-            keepSeed,
-            ignoreModifiers,
+            finalSubType,
         }
     end
 
@@ -1000,6 +1040,7 @@ function GenesisDie.Init(mod, ctx)
     CompatRef = ctx and ctx.Compat or nil
     RegistryRef = ctx and ctx.Registry or nil
     SaveManagerRef = ctx and ctx.SaveManager or nil
+    PoolManagerRef = ctx and ctx.PoolManager or nil
 
     refreshLookupTables()
     resetRuntimeState()

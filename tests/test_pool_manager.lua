@@ -391,6 +391,8 @@ return {
             true
         )
         assert(type(redirected) == "table", "ignoreModifiers=true morph into foreign relic must still be redirected")
+        assert(#redirected == 3 and redirected[4] == nil and redirected[5] == nil and redirected[6] == nil,
+            "MC_PRE_PICKUP_MORPH must return a strict 3-element table with zero trailing holes")
         assert(not Registry.IsApexRelic(redirected[3]), "Redirected item must not be an Apex Relic")
 
         -- Live Q5 pedestal resists external morph even with ignoreModifiers=true
@@ -540,5 +542,83 @@ return {
         SaveManager.MarkRelicCollected(slot1)
         T.SetDimension(Dimension.DEATH_CERTIFICATE)
         assert(PoolManager.TryInjectDeathCertificate() == 0)
+    end,
+
+    ["receiving a foreign Apex Relic does not mark player slot collected so own relic remains obtainable"] = function()
+        local collectedEvents = {}
+        local PoolManager, SaveManager, Registry = setupEnv({
+            onRelicCollected = function(player, relicDef)
+                collectedEvents[#collectedEvents + 1] = { player = player, key = relicDef.key }
+            end,
+        })
+
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot1 = SaveManager.GetPlayerSlotKey(p1)
+        local magDef = Registry.GetByKey("magdalene")
+        local isaacDef = Registry.GetByKey("isaac")
+
+        -- Simulate console giveitem granting Magdalene's relic to Isaac
+        p1:AddCollectible(magDef.itemId, 0, true)
+        assert(SaveManager.HasRelicCollected(slot1) == false, "Foreign Apex Relic must NOT mark Isaac's slot collected")
+        assert(#collectedEvents == 0, "Foreign Apex Relic must NOT fire onRelicCollected")
+
+        -- Isaac can still naturally ascend and collect Genesis Die
+        local passSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "standard", true)
+        local pickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = passSeed })
+        assert(PoolManager.TryAscendPickup(pickup, ItemPoolType.POOL_SECRET) == true)
+        assert(pickup.SubType == isaacDef.itemId)
+
+        p1:AddCollectible(isaacDef.itemId, 0, true)
+        assert(SaveManager.HasRelicCollected(slot1) == true, "Own Apex Relic must mark Isaac's slot collected")
+        assert(#collectedEvents == 1 and collectedEvents[1].key == "isaac")
+    end,
+
+    ["natural pedestal retains ApexOwnerSlotKey across GetData wipe and Save and Continue for same-character co-op"] = function()
+        local PoolManager, SaveManager, Registry, mod = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local p2 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 1 })
+        local slot1 = SaveManager.GetPlayerSlotKey(p1)
+        local isaacDef = Registry.GetByKey("isaac")
+
+        local passSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "standard", true)
+        local pickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = passSeed })
+        assert(PoolManager.TryAscendPickup(pickup, ItemPoolType.POOL_SECRET) == true)
+        assert(pickup.SubType == isaacDef.itemId)
+        local seedKey = tostring(pickup.InitSeed)
+        assert(SaveManager.GetRunState().naturalPedestals[seedKey] ~= nil, "Expected naturalPedestals persisted on ascend")
+
+        -- Save & Continue across a fresh Lua VM (fresh entity with same InitSeed & empty GetData)
+        local savedSeed = pickup.InitSeed
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        local savedJson = mod:LoadData()
+
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local reloadedMod = RegisterMod("ApexRelicsPoolTest", 1)
+        reloadedMod:SaveData(savedJson)
+        loadFresh("scripts.core.compat")
+        Registry = loadFresh("scripts.core.registry")
+        Registry.ResolveItemIds()
+        SaveManager = loadFresh("scripts.core.save_manager")
+        SaveManager.Init(reloadedMod)
+        PoolManager = loadFresh("scripts.core.pool_manager")
+        PoolManager.Init(reloadedMod)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+
+        local p1Reload = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local p2Reload = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 1 })
+        local reloadedPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, isaacDef.itemId, Vector(320, 280), { seed = savedSeed })
+
+        -- Same-character P2 Isaac must STILL be rejected from P1's natural pedestal
+        assert(PoolManager.IsAllowedOwner(reloadedPickup, p2Reload) == false, "Same-character P2 must still be rejected after Save & Continue")
+        local colP2 = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, reloadedPickup.Variant, reloadedPickup, p2Reload, false)
+        assert(colP2 == false, "MC_PRE_PICKUP_COLLISION must block same-character P2 after GetData wipe")
+
+        -- P1 Isaac is allowed and picking it up clears naturalPedestals entry
+        assert(PoolManager.IsAllowedOwner(reloadedPickup, p1Reload) == true)
+        local colP1 = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, reloadedPickup.Variant, reloadedPickup, p1Reload, false)
+        assert(colP1 ~= false)
+        p1Reload:AddCollectible(isaacDef.itemId, 0, true)
+        assert(SaveManager.HasRelicCollected(slot1) == true)
+        assert(SaveManager.GetRunState().naturalPedestals[seedKey] == nil, "Expected naturalPedestals entry deleted on pickup")
     end,
 }

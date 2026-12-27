@@ -86,6 +86,7 @@ local ctx = {
     Registry = Registry,
     SaveManager = SaveManager,
     Q5Vfx = Q5Vfx,
+    PoolManager = PoolManager,
 }
 
 local registeredModules = {}

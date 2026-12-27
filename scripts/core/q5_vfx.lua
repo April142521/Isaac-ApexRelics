@@ -13,11 +13,13 @@ local AURA_PARTICLE_FRAME_COUNT = 12
 local ALTAR_IDLE_FRAME_COUNT = 16
 local AWAKEN_BOOK = "ApexRelicAwaken"
 local AWAKEN_SFX = "ApexRelicAwakenSfx"
+local RENDER_WATER_REFLECT_FALLBACK = 5
 
 local modRef = nil
 local auraSprite = nil
 local starSprite = nil
 local altarSprite = nil
+local registeredPrePickupRender = false
 
 local function getGame()
     if Game ~= nil and (type(Game) == "function" or type(Game) == "table") then
@@ -61,6 +63,90 @@ local function getPickupData(pickup)
         return data
     end
     return nil
+end
+
+local function isUnpaidAltarPickup(pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return false
+    end
+    local data = getPickupData(pickup)
+    if data then
+        if data.ApexAltarPaid == true then
+            return false
+        end
+        if data.ApexIsAltar == true then
+            return true
+        end
+    end
+    if pickup.InitSeed == nil then
+        return false
+    end
+    local runState = SaveManager.GetRunState()
+    local unpaidMap = type(runState) == "table" and runState.unpaidAltars or nil
+    if type(unpaidMap) ~= "table" then
+        return false
+    end
+    local entry = unpaidMap[tostring(pickup.InitSeed)]
+    if type(entry) == "table" and pickup.SubType == entry.itemId then
+        if data then
+            data.ApexIsAltar = true
+            data.ApexIsQ5 = true
+            data.ApexOwnerSlotKey = entry.slotKey
+            data.ApexOwnerRelicKey = entry.relicKey
+            data.ApexRelicId = entry.itemId
+            data.ApexAltarPaid = false
+        end
+        return true
+    end
+    return false
+end
+
+local function isWaterReflectPass(room)
+    if not room or type(room.GetRenderMode) ~= "function" then
+        return false
+    end
+    local ok, mode = pcall(room.GetRenderMode, room)
+    if not ok or type(mode) ~= "number" then
+        return false
+    end
+    local reflectMode = (RenderMode ~= nil and type(RenderMode.RENDER_WATER_REFLECT) == "number")
+        and RenderMode.RENDER_WATER_REFLECT
+        or RENDER_WATER_REFLECT_FALLBACK
+    return mode == reflectMode
+end
+
+local function computeScreenPos(worldPos, renderOffset, room)
+    if Isaac == nil or type(Isaac.WorldToScreen) ~= "function" or not worldPos then
+        return nil
+    end
+    local screenPos = Isaac.WorldToScreen(worldPos)
+    if not screenPos then
+        return nil
+    end
+    local x = screenPos.X
+    local y = screenPos.Y
+    if renderOffset ~= nil and (type(renderOffset) == "table" or type(renderOffset) == "userdata") then
+        local okOff, ox, oy = pcall(function()
+            return renderOffset.X, renderOffset.Y
+        end)
+        if okOff and type(ox) == "number" and type(oy) == "number" then
+            x = x + ox
+            y = y + oy
+        end
+    end
+    if room and type(room.GetRenderScrollOffset) == "function" then
+        local okScroll, scroll = pcall(room.GetRenderScrollOffset, room)
+        if okScroll and scroll ~= nil then
+            local okXY, sx, sy = pcall(function()
+                return scroll.X, scroll.Y
+            end)
+            if okXY and type(sx) == "number" and type(sy) == "number" then
+                x = x - sx
+                y = y - sy
+            end
+        end
+    end
+    return Vector(x, y)
 end
 
 local function resetSprites()
@@ -139,6 +225,36 @@ local function onPostGameStarted()
     resetSprites()
 end
 
+local function onPrePickupRender(_, pickup, renderOffset)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return nil
+    end
+    if type(pickup.SubType) ~= "number" or pickup.SubType <= 0 then
+        return nil
+    end
+    if not isEntityAlive(pickup) then
+        return nil
+    end
+    local game = getGame()
+    local room = (game and type(game.GetRoom) == "function") and game:GetRoom() or nil
+    if isWaterReflectPass(room) then
+        return nil
+    end
+    if not isUnpaidAltarPickup(pickup) then
+        return nil
+    end
+    local screenPos = computeScreenPos(pickup.Position, renderOffset, room)
+    if not screenPos then
+        return nil
+    end
+    local altar = ensureAltarSprite()
+    if altar then
+        altar:SetFrame("Idle", getFrameCount() % ALTAR_IDLE_FRAME_COUNT)
+        altar:Render(Vector(screenPos.X, screenPos.Y + 4))
+    end
+    return nil
+end
+
 local function onPostPickupRender(_, pickup, renderOffset)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
@@ -149,30 +265,25 @@ local function onPostPickupRender(_, pickup, renderOffset)
     if not isEntityAlive(pickup) then
         return
     end
+    local game = getGame()
+    local room = (game and type(game.GetRoom) == "function") and game:GetRoom() or nil
+    if isWaterReflectPass(room) then
+        return
+    end
+    local unpaidAltar = isUnpaidAltarPickup(pickup)
     local data = getPickupData(pickup)
-    local isQ5 = (data and data.ApexIsQ5 == true) or Registry.IsApexRelic(pickup.SubType)
+    local isQ5 = unpaidAltar or (data and data.ApexIsQ5 == true) or Registry.IsApexRelic(pickup.SubType)
     if not isQ5 then
         return
     end
-    if Isaac == nil or type(Isaac.WorldToScreen) ~= "function" then
-        return
-    end
-    local screenPos = Isaac.WorldToScreen(pickup.Position)
+    local screenPos = computeScreenPos(pickup.Position, renderOffset, room)
     if not screenPos then
         return
-    end
-    if renderOffset ~= nil and (type(renderOffset) == "table" or type(renderOffset) == "userdata") then
-        local okOff, ox, oy = pcall(function()
-            return renderOffset.X, renderOffset.Y
-        end)
-        if okOff and type(ox) == "number" and type(oy) == "number" then
-            screenPos = Vector(screenPos.X + ox, screenPos.Y + oy)
-        end
     end
 
     local frame = getFrameCount()
 
-    if data and data.ApexIsAltar == true and data.ApexAltarPaid ~= true then
+    if not registeredPrePickupRender and unpaidAltar then
         local altar = ensureAltarSprite()
         if altar then
             altar:SetFrame("Idle", frame % ALTAR_IDLE_FRAME_COUNT)
@@ -199,7 +310,11 @@ local function unregisterCallbacks(mod)
         return
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    if registeredPrePickupRender and Compat.HasCallback("MC_PRE_PICKUP_RENDER") then
+        mod:RemoveCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, onPrePickupRender)
+    end
     mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_RENDER, onPostPickupRender)
+    registeredPrePickupRender = false
 end
 
 function Q5Vfx.Init(mod)
@@ -208,11 +323,16 @@ function Q5Vfx.Init(mod)
     end
     modRef = mod
     resetSprites()
+    registeredPrePickupRender = false
 
     if not modRef or type(modRef.AddCallback) ~= "function" then
         return
     end
     modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    if Compat.HasCallback("MC_PRE_PICKUP_RENDER") then
+        registeredPrePickupRender = true
+        modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, onPrePickupRender, PickupVariant.PICKUP_COLLECTIBLE)
+    end
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_RENDER, onPostPickupRender, PickupVariant.PICKUP_COLLECTIBLE)
 end
 

@@ -163,12 +163,23 @@ return {
             end,
         })
 
-        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, normalPedestal)
+        T.FireCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, normalPedestal, Vector(0, 0))
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, normalPedestal, Vector(0, 0))
         assert(#createdSprites == 0, "Expected no sprite allocation for non-Q5 pedestal")
 
-        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal)
+        -- MC_PRE_PICKUP_RENDER draws altar rune circle beneath the pedestal and returns nil
+        local preRes = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal, Vector(0, 0))
+        assert(preRes == nil, "Expected MC_PRE_PICKUP_RENDER to return nil so vanilla pedestal draws on top")
+        assert(#createdSprites == 1 and createdSprites[1]:GetFilename() == "gfx/effects/apex_altar_base.anm2",
+            "Expected ONLY apex_altar_base.anm2 rendered during MC_PRE_PICKUP_RENDER")
+        local altarSprite = createdSprites[1]
+        assert(altarSprite._renderCount == 1, "Expected altar base rendered once in MC_PRE_PICKUP_RENDER")
+
+        -- MC_POST_PICKUP_RENDER draws rotating aura and starlight particles on top without re-drawing altar base
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal, Vector(0, 0))
         local countAfterFirst = #createdSprites
         assert(countAfterFirst >= 2 and countAfterFirst <= 3, "Expected cached aura/altar sprites to be allocated once")
+        assert(altarSprite._renderCount == 1, "Expected altar base NOT re-rendered in MC_POST_PICKUP_RENDER")
 
         local renderedFirst = 0
         for _, s in ipairs(createdSprites) do
@@ -186,7 +197,8 @@ return {
         assert(hasAltar, "Expected apex_altar_base.anm2 sprite")
 
         T.AdvanceFrames(3)
-        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal)
+        T.FireCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal, Vector(0, 0))
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal, Vector(0, 0))
         assert(#createdSprites == countAfterFirst, "Expected Sprite instances to be reused across frames, never reallocated")
     end,
 
@@ -220,7 +232,8 @@ return {
             if step > 0 then
                 T.AdvanceFrames(1)
             end
-            T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal)
+            T.FireCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal, Vector(0, 0))
+            T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal, Vector(0, 0))
         end
 
         local function assertWindows(key, frameCount, bucketSize)
@@ -420,5 +433,104 @@ return {
 
         assert(mod:HasData() == true, "Expected persisted mod save envelope")
         SaveManager.Save = origSave
+    end,
+
+    test_scrolled_room_offset_water_reflect_skip_and_rehydrated_unpaid_altar_vfx_eid = function()
+        local mod, _, Registry, SaveManager = setupBase()
+        local eid = installMockEID("en_us")
+        local Q5Vfx = loadFresh("scripts.core.q5_vfx")
+        Q5Vfx.Init(mod)
+        local EIDIntegration = loadFresh("scripts.core.eid_integration")
+        EIDIntegration.Init(mod)
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { hearts = 6, maxHearts = 6 })
+        local slotKey = SaveManager.GetPlayerSlotKey(player)
+        local genesis = Registry.GetByKey("isaac")
+
+        -- Spawn pedestal with wiped GetData, backed only by SaveManager.unpaidAltars
+        local altar = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, genesis.itemId, Vector(240, 220), { seed = 6611 })
+        SaveManager.GetRunState().unpaidAltars[tostring(altar.InitSeed)] = {
+            slotKey = slotKey,
+            relicKey = genesis.key,
+            itemId = genesis.itemId,
+        }
+        altar._data = {}
+
+        local spriteRenders = {}
+        local origSprite = _G.Sprite
+        _G.Sprite = setmetatable({}, {
+            __call = function()
+                local s = origSprite()
+                local origRender = s.Render
+                function s:Render(pos)
+                    origRender(self, pos)
+                    table.insert(spriteRenders, {
+                        file = self:GetFilename(),
+                        anim = self:GetAnimation(),
+                        pos = Vector(pos.X, pos.Y),
+                    })
+                end
+                return s
+            end,
+        })
+
+        local textRenders = {}
+        local origText = Isaac.RenderText
+        Isaac.RenderText = function(str, x, y)
+            table.insert(textRenders, { str = str, x = x, y = y })
+        end
+
+        -- Formula: WorldToScreen(240, 220) + renderOffset(30, 15) - scrollOffset(20, 10) = (250, 225)
+        T.SetRenderScrollOffset(Vector(20, 10))
+        T.SetRenderMode(RenderMode.RENDER_NORMAL)
+        local renderOffset = Vector(30, 15)
+
+        local preRes = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, altar, renderOffset)
+        assert(preRes == nil, "MC_PRE_PICKUP_RENDER must return nil")
+        assert(#spriteRenders == 1 and spriteRenders[1].file == "gfx/effects/apex_altar_base.anm2",
+            "Expected rehydrated altar base drawn in MC_PRE_PICKUP_RENDER")
+        assert(math.abs(spriteRenders[1].pos.X - 250) < 1e-6 and math.abs(spriteRenders[1].pos.Y - 229) < 1e-6,
+            "Expected altar base at (250, 229) = screenPos + (0, 4), got " .. tostring(spriteRenders[1].pos))
+
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, altar, renderOffset)
+        local auraFound = nil
+        for _, r in ipairs(spriteRenders) do
+            if r.file == "gfx/effects/apex_q5_aura.anm2" and r.anim == "Idle" then
+                auraFound = r
+            end
+        end
+        assert(auraFound ~= nil, "Expected aura drawn in MC_POST_PICKUP_RENDER")
+        assert(math.abs(auraFound.pos.X - 250) < 1e-6 and math.abs(auraFound.pos.Y - 207) < 1e-6,
+            "Expected aura at (250, 207) = screenPos + (0, -18), got " .. tostring(auraFound.pos))
+
+        assert(#textRenders == 1 and textRenders[1].str == "1 Heart", "Expected AltarManager price text rendered")
+        local expectedTextX = 250 - Isaac.GetTextWidth("1 Heart") * 0.5
+        assert(math.abs(textRenders[1].x - expectedTextX) < 1e-6 and math.abs(textRenders[1].y - 237) < 1e-6,
+            "Expected price text at scrolled screenPos + (0, 12)")
+
+        -- EID altar modifier also rehydrates unpaid altar after GetData wipe
+        altar._data = {}
+        local modifier = eid._modifiers["ApexRelicsAltarCost"]
+        local descObj = {
+            ObjType = EntityType.ENTITY_PICKUP,
+            ObjVariant = PickupVariant.PICKUP_COLLECTIBLE,
+            ObjSubType = genesis.itemId,
+            Entity = altar,
+            Description = "{{ApexQ5}} Base",
+        }
+        assert(modifier.cond(descObj) == true, "EID modifier must detect GetData-wiped unpaid altar")
+        modifier.mod(descObj)
+        assert(descObj.Description:find("Apex Altar", 1, true) ~= nil, "EID modifier must append cost line after GetData wipe")
+
+        -- RENDER_WATER_REFLECT (5) must skip ALL custom sprite and text renders
+        local preCount = #spriteRenders
+        local preTextCount = #textRenders
+        T.SetRenderMode(RenderMode.RENDER_WATER_REFLECT)
+        T.FireCallback(ModCallbacks.MC_PRE_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, altar, renderOffset)
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, altar, renderOffset)
+        assert(#spriteRenders == preCount, "Q5Vfx must skip rendering during RENDER_WATER_REFLECT")
+        assert(#textRenders == preTextCount, "AltarManager must skip price text during RENDER_WATER_REFLECT")
+
+        Isaac.RenderText = origText
     end,
 }

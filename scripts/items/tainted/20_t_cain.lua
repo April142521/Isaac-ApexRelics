@@ -14,9 +14,10 @@ local PhilosophersCrucible = {
 
 local SWEEP_RADIUS = 85.0
 local ABSORB_NEAR_RADIUS = 95.0
-local ABSORB_WINDOW_FRAMES = 2
+local ABSORB_WINDOW_FRAMES = 16
 local BAG_CAPACITY = 8
 local CRAFT_WINDOW_GRACE_FRAMES = 3
+local FULL_BAG_TRANSITION_GRACE_FRAMES = 3
 
 local TRANSMUTE_CHANCE = 0.35
 local LUCKY_PENNY_SPLIT = 0.35
@@ -46,6 +47,7 @@ local bocIds = {}
 local bagBufferByPlayer = {}
 local pendingCraftByPlayer = {}
 local lastBagSwingFrameByPlayer = {}
+local lastFullBagByPlayer = {}
 
 local function getGame()
     if Game ~= nil and (type(Game) == "function" or type(Game) == "table") then
@@ -585,6 +587,17 @@ local function sumRareWeights(list)
     return total, count
 end
 
+local function getBagOutput(player)
+    if not player or type(player.GetBagOfCraftingOutput) ~= "function" then
+        return 0
+    end
+    local ok, output = pcall(player.GetBagOfCraftingOutput, player)
+    if ok and type(output) == "number" and output > 0 then
+        return math.floor(output)
+    end
+    return 0
+end
+
 local function readBagContentRareWeight(player)
     if not player or type(player.GetBagOfCraftingContent) ~= "function" then
         return 0, 0
@@ -597,19 +610,13 @@ local function readBagContentRareWeight(player)
 end
 
 local function resolveCurrentBagState(player, pKey)
-    local bufWeight, bufCount = sumRareWeights(pKey and bagBufferByPlayer[pKey] or nil)
-    if hasPostAddToBagCallback() then
-        if bufCount > 0 then
-            return bufWeight, bufCount
-        end
-        return readBagContentRareWeight(player)
-    end
-
+    -- Always prefer real GetBagOfCraftingContent() when non-empty on BOTH 1.0.12e and Rep+
+    -- so pre-existing bag contents (before relic pickup or after Save & Continue) are never shadowed.
     local contentWeight, contentCount = readBagContentRareWeight(player)
     if contentCount > 0 then
         return contentWeight, contentCount
     end
-    return bufWeight, bufCount
+    return sumRareWeights(pKey and bagBufferByPlayer[pKey] or nil)
 end
 
 local function TryTransmuteGroundPickup(pickup, rng)
@@ -909,6 +916,32 @@ local function onUseBagOfCrafting(_, _itemId, rng, player)
     return nil
 end
 
+local function onPostPeffectUpdate(_, player)
+    if not player or not isPlayerAlive(player) or not hasCrucible(player) then
+        return
+    end
+    local pKey = getPlayerKey(player)
+    if not pKey then
+        return
+    end
+    local currentFrame = getFrameCount()
+    local contentWeight, contentCount = readBagContentRareWeight(player)
+    if contentCount >= BAG_CAPACITY then
+        lastFullBagByPlayer[pKey] = {
+            rareWeight = contentWeight,
+            output = getBagOutput(player),
+            frame = currentFrame,
+        }
+    elseif contentCount > 0 then
+        lastFullBagByPlayer[pKey] = nil
+    else
+        local snap = lastFullBagByPlayer[pKey]
+        if snap ~= nil and (currentFrame < snap.frame or (currentFrame - snap.frame) > FULL_BAG_TRANSITION_GRACE_FRAMES) then
+            lastFullBagByPlayer[pKey] = nil
+        end
+    end
+end
+
 local function onPostAddCollectible(_, itemId, _charge, _firstTime, _slot, _varData, player)
     if not player or not isPlayerAlive(player) or not hasCrucible(player) then
         return
@@ -917,29 +950,52 @@ local function onPostAddCollectible(_, itemId, _charge, _firstTime, _slot, _varD
     if not pKey then
         return
     end
-    local pending = pendingCraftByPlayer[pKey]
-    if not pending then
-        return
-    end
-    local currentFrame = getFrameCount()
-    if currentFrame < pending.frame or (currentFrame - pending.frame) > CRAFT_WINDOW_GRACE_FRAMES then
-        pendingCraftByPlayer[pKey] = nil
-        return
-    end
     if not isEligibleCraftedItem(itemId) then
         return
     end
-    if currentFrame > pending.frame then
-        -- On delayed frames (1..CRAFT_WINDOW_GRACE_FRAMES), ignore pickups if native bag content is still full.
-        local _, contentCount = readBagContentRareWeight(player)
-        if contentCount >= BAG_CAPACITY then
+
+    local currentFrame = getFrameCount()
+    local pending = pendingCraftByPlayer[pKey]
+    if pending ~= nil then
+        if currentFrame < pending.frame or (currentFrame - pending.frame) > CRAFT_WINDOW_GRACE_FRAMES then
+            pendingCraftByPlayer[pKey] = nil
+        else
+            if currentFrame > pending.frame then
+                -- On delayed frames (1..CRAFT_WINDOW_GRACE_FRAMES), ignore pickups if native bag content is still full.
+                local _, contentCount = readBagContentRareWeight(player)
+                if contentCount >= BAG_CAPACITY then
+                    return
+                end
+            end
+            pendingCraftByPlayer[pKey] = nil
+            lastFullBagByPlayer[pKey] = nil
+            bagBufferByPlayer[pKey] = nil
+            EvaluateOverclockCraft(player, itemId, pending.rareWeight, pending.rng)
             return
         end
     end
 
+    -- Real hold-to-craft completion: Bag of Crafting transitions 8 -> 0 without firing a same-frame MC_PRE_USE_ITEM.
+    local fullSnap = lastFullBagByPlayer[pKey]
+    if fullSnap == nil then
+        return
+    end
+    if currentFrame < fullSnap.frame or (currentFrame - fullSnap.frame) > FULL_BAG_TRANSITION_GRACE_FRAMES then
+        lastFullBagByPlayer[pKey] = nil
+        return
+    end
+    local _, contentCount = readBagContentRareWeight(player)
+    if contentCount ~= 0 then
+        return
+    end
+    if fullSnap.output > 0 and itemId ~= fullSnap.output then
+        return
+    end
+
+    lastFullBagByPlayer[pKey] = nil
     pendingCraftByPlayer[pKey] = nil
     bagBufferByPlayer[pKey] = nil
-    EvaluateOverclockCraft(player, itemId, pending.rareWeight, pending.rng)
+    EvaluateOverclockCraft(player, itemId, fullSnap.rareWeight, nil)
 end
 
 local function onEvaluateCache(_, player, cacheFlag)
@@ -972,12 +1028,14 @@ end
 local function onPostNewRoom()
     pendingCraftByPlayer = {}
     lastBagSwingFrameByPlayer = {}
+    lastFullBagByPlayer = {}
 end
 
 local function onPostGameStarted()
     bagBufferByPlayer = {}
     pendingCraftByPlayer = {}
     lastBagSwingFrameByPlayer = {}
+    lastFullBagByPlayer = {}
 end
 
 local function unregisterCallbacks(mod)
@@ -986,6 +1044,7 @@ local function unregisterCallbacks(mod)
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
+    mod:RemoveCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     mod:RemoveCallback(ModCallbacks.MC_PRE_USE_ITEM, onPreUseBagOfCrafting)
     mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseBagOfCrafting)
     if CompatRef == nil or CompatRef.HasCallback("MC_POST_ADD_COLLECTIBLE") then
@@ -1014,6 +1073,7 @@ function PhilosophersCrucible.Init(mod, ctx)
     bagBufferByPlayer = {}
     pendingCraftByPlayer = {}
     lastBagSwingFrameByPlayer = {}
+    lastFullBagByPlayer = {}
 
     if not modRef or type(modRef.AddCallback) ~= "function" then
         return
@@ -1022,6 +1082,7 @@ function PhilosophersCrucible.Init(mod, ctx)
     local bagId = getBagItemId()
     modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
+    modRef:AddCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     modRef:AddCallback(ModCallbacks.MC_PRE_USE_ITEM, onPreUseBagOfCrafting, bagId)
     modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseBagOfCrafting, bagId)
     if CompatRef == nil or CompatRef.HasCallback("MC_POST_ADD_COLLECTIBLE") then

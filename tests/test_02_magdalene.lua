@@ -328,6 +328,18 @@ return {
         local farEnemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(player.Position.X + 350, player.Position.Y), 200)
         local nearProj = T.SpawnProjectile(Vector(player.Position.X + 50, player.Position.Y), Vector(-2, 0), nearEnemy)
         local farProj = T.SpawnProjectile(Vector(player.Position.X + 350, player.Position.Y), Vector(-2, 0), farEnemy)
+        local friendlyProj = T.SpawnProjectile(Vector(player.Position.X + 35, player.Position.Y), Vector(2, 0), player, {
+            entityFlags = EntityFlag.FLAG_FRIENDLY,
+        })
+        local cantHitProj = T.SpawnProjectile(Vector(player.Position.X + 45, player.Position.Y), Vector(2, 0), player, {
+            projectileFlags = ProjectileFlags.CANT_HIT_PLAYER,
+        })
+        local dieCalls = 0
+        local origDie = nearProj.Die
+        nearProj.Die = function(self, ...)
+            dieCalls = dieCalls + 1
+            return origDie(self, ...)
+        end
 
         -- With 0 stacks: 95 frames must NOT pulse
         for _ = 1, 95 do
@@ -346,6 +358,9 @@ return {
         assert(nearEnemy.HitPoints < 200, "Expected nearby enemy damaged by Crimson Ring")
         assert(farEnemy.HitPoints == 200, "Expected far enemy outside Crimson Ring untouched")
         assert(not nearProj:Exists(), "Expected nearby enemy projectile removed by Crimson Ring")
+        assert(dieCalls == 0 and nearProj._dieCalls == 0, "Crimson Ring must call proj:Remove(), NEVER proj:Die()")
+        assert(friendlyProj:Exists(), "Friendly FLAG_FRIENDLY projectile must be skipped by Crimson Ring")
+        assert(cantHitProj:Exists(), "CANT_HIT_PLAYER projectile must be skipped by Crimson Ring")
         assert(farProj:Exists(), "Expected far enemy projectile outside Crimson Ring untouched")
 
         -- Higher stacks increase radius and damage

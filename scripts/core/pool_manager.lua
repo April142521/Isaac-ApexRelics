@@ -319,6 +319,53 @@ local function findNextNonRelicId(startId)
     return 25
 end
 
+local function rehydratePedestalOwner(pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return getPickupData(pickup)
+    end
+    local data = getPickupData(pickup)
+    if not data or pickup.InitSeed == nil then
+        return data
+    end
+    local runState = SaveManager.GetRunState()
+    if type(runState) ~= "table" then
+        return data
+    end
+    local seedKey = tostring(pickup.InitSeed)
+    if data.ApexIsAltar ~= true and data.ApexAltarPaid ~= true and type(runState.unpaidAltars) == "table" then
+        local altarEntry = runState.unpaidAltars[seedKey]
+        if type(altarEntry) == "table" and pickup.SubType == altarEntry.itemId then
+            data.ApexIsAltar = true
+            data.ApexIsQ5 = true
+            data.ApexOwnerSlotKey = altarEntry.slotKey
+            data.ApexOwnerRelicKey = altarEntry.relicKey
+            data.ApexRelicId = altarEntry.itemId
+            data.ApexAltarPaid = false
+            return data
+        end
+    end
+    if type(runState.naturalPedestals) == "table" then
+        local natEntry = runState.naturalPedestals[seedKey]
+        if type(natEntry) == "table" then
+            if pickup.SubType == natEntry.itemId then
+                if data.ApexOwnerSlotKey == nil then
+                    data.ApexOwnerSlotKey = natEntry.slotKey
+                end
+                if data.ApexOwnerRelicKey == nil then
+                    data.ApexOwnerRelicKey = natEntry.relicKey
+                end
+                if data.ApexRelicId == nil then
+                    data.ApexRelicId = natEntry.itemId
+                end
+                data.ApexIsQ5 = true
+            elseif type(pickup.SubType) == "number" and pickup.SubType <= 0 then
+                runState.naturalPedestals[seedKey] = nil
+            end
+        end
+    end
+    return data
+end
+
 local function tagPedestal(pickup, slotKey, relicDef, isDeathCert)
     local data = getPickupData(pickup)
     if not data then
@@ -330,6 +377,19 @@ local function tagPedestal(pickup, slotKey, relicDef, isDeathCert)
     data.ApexIsQ5 = true
     if isDeathCert then
         data.ApexDeathCertificate = true
+    end
+    if pickup.InitSeed ~= nil then
+        local runState = SaveManager.GetRunState()
+        if type(runState) == "table" then
+            if type(runState.naturalPedestals) ~= "table" then
+                runState.naturalPedestals = {}
+            end
+            runState.naturalPedestals[tostring(pickup.InitSeed)] = {
+                slotKey = slotKey,
+                relicKey = relicDef.key,
+                itemId = relicDef.itemId,
+            }
+        end
     end
 end
 
@@ -592,6 +652,7 @@ local function onPostPickupInit(_, pickup)
             end
         end
     end
+    rehydratePedestalOwner(pickup)
     if isGreedMode() or getDimension() == getDeathCertDimension() then
         return
     end
@@ -606,11 +667,12 @@ local function onPostPickupInit(_, pickup)
     PoolManager.TryAscendPickup(pickup, cachedPool)
 end
 
-local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, keepSeed, ignoreModifiers)
+local function onPrePickupMorph(_, pickup, eType, variant, subType, _keepPrice, _keepSeed, _ignoreModifiers)
     -- Only bypass sanitization for PoolManager's own guarded ascension morph, never arbitrary ignoreModifiers=true calls.
     if isAscending then
         return nil
     end
+    rehydratePedestalOwner(pickup)
     if isApexPedestal(pickup) and subType ~= pickup.SubType then
         return false
     end
@@ -624,9 +686,6 @@ local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, k
             eType ~= nil and eType or (pickup and pickup.Type or EntityType.ENTITY_PICKUP),
             targetVariant,
             redirected,
-            keepPrice,
-            keepSeed,
-            ignoreModifiers,
         }
     end
     return nil
@@ -636,7 +695,7 @@ local function onPrePickupCollision(_, pickup, collider)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return nil
     end
-    local data = getPickupData(pickup)
+    local data = rehydratePedestalOwner(pickup)
     local hasOwnerTag = (data ~= nil and (data.ApexOwnerSlotKey ~= nil or data.ApexOwnerRelicKey ~= nil))
     if not hasOwnerTag and not Registry.IsApexRelic(pickup.SubType) then
         return nil
@@ -694,6 +753,18 @@ local function mirrorTaintedLazarusRelic(player, collectibleType)
     end
 end
 
+local function clearCollectedNaturalPedestals(slotKey, itemId)
+    local runState = SaveManager.GetRunState()
+    if type(runState) ~= "table" or type(runState.naturalPedestals) ~= "table" then
+        return
+    end
+    for seedKey, entry in pairs(runState.naturalPedestals) do
+        if type(entry) == "table" and entry.slotKey == slotKey and entry.itemId == itemId then
+            runState.naturalPedestals[seedKey] = nil
+        end
+    end
+end
+
 local function onPostAddCollectible(_, collectibleType, _charge, firstTime, _slot, _varData, player)
     if isMirroring then
         return
@@ -705,6 +776,12 @@ local function onPostAddCollectible(_, collectibleType, _charge, firstTime, _slo
     if not relicDef then
         return
     end
+    local playerKey = (type(player.GetPlayerType) == "function")
+        and Registry.GetLogicalKey(player:GetPlayerType())
+        or nil
+    if playerKey ~= relicDef.key then
+        return
+    end
 
     local slotKey = SaveManager.GetPlayerSlotKey(player)
     local alreadyCollected = SaveManager.HasRelicCollected(slotKey)
@@ -714,6 +791,7 @@ local function onPostAddCollectible(_, collectibleType, _charge, firstTime, _slo
     end
 
     SaveManager.MarkRelicCollected(slotKey)
+    clearCollectedNaturalPedestals(slotKey, collectibleType)
 
     if not alreadyCollected and firstTime ~= false and hooksRef and type(hooksRef.onRelicCollected) == "function" then
         hooksRef.onRelicCollected(player, relicDef)
@@ -784,7 +862,14 @@ function PoolManager.Init(mod, hooks)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     modRef:AddCallback(ModCallbacks.MC_POST_GET_COLLECTIBLE, onPostGetCollectible)
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit, PickupVariant.PICKUP_COLLECTIBLE)
-    modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_MORPH, onPrePickupMorph)
+    if type(modRef.AddPriorityCallback) == "function" then
+        local latePriority = (CallbackPriority ~= nil and type(CallbackPriority.LATE) == "number")
+            and CallbackPriority.LATE
+            or 100
+        modRef:AddPriorityCallback(ModCallbacks.MC_PRE_PICKUP_MORPH, latePriority, onPrePickupMorph)
+    else
+        modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_MORPH, onPrePickupMorph)
+    end
     modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision, PickupVariant.PICKUP_COLLECTIBLE)
     modRef:AddCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
 
@@ -913,7 +998,7 @@ function PoolManager.IsAllowedOwner(pickup, player)
     if isPuppetPlayer(player) then
         return false
     end
-    local data = getPickupData(pickup)
+    local data = rehydratePedestalOwner(pickup)
     if data and data.ApexOwnerSlotKey ~= nil then
         return SaveManager.GetPlayerSlotKey(player) == data.ApexOwnerSlotKey
     end

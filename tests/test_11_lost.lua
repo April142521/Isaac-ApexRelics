@@ -133,11 +133,30 @@ return {
         for _, sh in ipairs(shardList1) do
             assert(sh:HasTearFlags(TearFlags.TEAR_SPECTRAL), "Expected shard to have TEAR_SPECTRAL")
             assert(sh:HasTearFlags(TearFlags.TEAR_HOMING), "Expected shard to have TEAR_HOMING")
+            assert(sh.Height <= -20, "Expected spawned shard Height <= -20 (non-floor), got " .. tostring(sh.Height))
+            assert(sh.FallingSpeed <= 0, "Expected spawned shard FallingSpeed <= 0, got " .. tostring(sh.FallingSpeed))
             -- Passing shards over rock must NOT spawn recursive shards
             T.FireCallback(ModCallbacks.MC_POST_TEAR_UPDATE, nil, sh)
         end
         local shardsAfterShardTick = countShards()
         assert(shardsAfterShardTick == shards1, "Shard sub-tears must not spawn recursive shards")
+
+        -- Low-height parent tear (Height=-5, positive FallingSpeed) still spawns airborne shards (Height=-23.75, FallingSpeed=0)
+        local lowTear = T.SpawnTear(rockPos, Vector(8, 0), player, {
+            damage = 4.0,
+            scale = 1.0,
+            height = -5,
+            fallingSpeed = 4.0,
+            tearFlags = TearFlags.TEAR_SPECTRAL,
+        })
+        T.FireCallback(ModCallbacks.MC_POST_TEAR_UPDATE, nil, lowTear)
+        local _, allShardsAfterLow = countShards()
+        assert(#allShardsAfterLow == shards1 + 2, "Expected 2 shards from low-height parent tear")
+        for i = shards1 + 1, #allShardsAfterLow do
+            assert(allShardsAfterLow[i].Height <= -20, "Expected low-parent shard Height <= -20 (-23.75), got " .. tostring(allShardsAfterLow[i].Height))
+            assert(allShardsAfterLow[i].FallingSpeed == 0, "Expected positive parent FallingSpeed clamped to 0")
+        end
+        shards1 = #allShardsAfterLow
 
         -- Same rock grid index on next tick must NOT re-escalate
         T.FireCallback(ModCallbacks.MC_POST_TEAR_UPDATE, nil, tear)

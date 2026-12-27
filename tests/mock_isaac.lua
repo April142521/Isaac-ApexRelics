@@ -486,6 +486,7 @@ local function installEnums(profile)
         MC_POST_EFFECT_RENDER = 56,
         MC_PRE_NPC_UPDATE = 69,
         -- REPENTOGON 1.0.12e callbacks
+        MC_PRE_PICKUP_RENDER = 1002,
         MC_PRE_ADD_COLLECTIBLE = 1004,
         MC_POST_ADD_COLLECTIBLE = 1005,
         MC_PRE_PLAYER_TAKE_DMG = 1008,
@@ -625,6 +626,7 @@ local function installEnums(profile)
         COLLECTIBLE_DOGMA = 633,
         COLLECTIBLE_DADS_NOTE = 668,
         COLLECTIBLE_BOX_OF_FRIENDS = 357,
+        COLLECTIBLE_INCUBUS = 360,
         COLLECTIBLE_CHAOS = 402,
         COLLECTIBLE_GLOWING_HOUR_GLASS = 422,
         COLLECTIBLE_VOID = 477,
@@ -1025,6 +1027,33 @@ local function installEnums(profile)
         COLLISION_WALL = 4,
         COLLISION_WALL_EXCEPT_PLAYER = 5,
     }
+
+    _G.CallbackPriority = {
+        IMPORTANT = -200,
+        EARLY = -100,
+        DEFAULT = 0,
+        LATE = 100,
+    }
+
+    _G.RenderMode = {
+        RENDER_NORMAL = 0,
+        RENDER_WATER_ABOVE = 1,
+        RENDER_WATER_TEXTURES = 2,
+        RENDER_WATER_REFRACT = 3,
+        RENDER_WATER_REFLECT = 5,
+    }
+
+    _G.EffectVariant = {
+        DICE_FLOOR = 76,
+    }
+
+    _G.EntityFlag = {
+        FLAG_FRIENDLY = 1 << 9,
+    }
+
+    _G.ProjectileFlags = {
+        CANT_HIT_PLAYER = 1 << 20,
+    }
 end
 
 local state = {}
@@ -1083,6 +1112,9 @@ function MockIsaac.Reset(profile)
         poolBlacklist = {},
         poolItems = {},
         debugLogs = {},
+        renderScrollOffset = VectorCtor(0, 0),
+        renderMode = RenderMode.RENDER_NORMAL,
+        nextCallbackSeq = 0,
     }
 
     local function allocSeed()
@@ -1163,8 +1195,26 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetFlippedForm() return self._flippedForm end
     function EntityPlayerMT:GetSubPlayer() return self._subPlayer end
     function EntityPlayerMT:GetControllerIndex() return self._controllerIndex end
-    function EntityPlayerMT:GetCollectibleNum(id) return self._collectibles[id] or 0 end
-    function EntityPlayerMT:HasCollectible(id) return (self._collectibles[id] or 0) > 0 end
+    function EntityPlayerMT:GetCollectibleNum(id, _ignoreModifiers, ignoreSpoof)
+        local owned = self._collectibles[id] or 0
+        if ignoreSpoof == true then
+            return owned
+        end
+        local innate = (self._innateCollectibles and self._innateCollectibles[id]) or 0
+        return owned + innate
+    end
+    function EntityPlayerMT:GetCollectiblesList()
+        local copy = {}
+        for id, count in pairs(self._collectibles) do
+            if type(count) == "number" and count > 0 then
+                copy[id] = count
+            end
+        end
+        return copy
+    end
+    function EntityPlayerMT:HasCollectible(id, ignoreModifiers)
+        return self:GetCollectibleNum(id, ignoreModifiers, false) > 0
+    end
     function EntityPlayerMT:AddCollectible(id, charge, firstTime)
         local cancel = MockIsaac.FireCallback(ModCallbacks.MC_PRE_ADD_COLLECTIBLE, id, id, charge or 0, firstTime ~= false, ActiveSlot.SLOT_PRIMARY, 0, self)
         if cancel == false then
@@ -1291,6 +1341,12 @@ function MockIsaac.Reset(profile)
         end
         self._bagContent = copy
     end
+    function EntityPlayerMT:GetBagOfCraftingOutput()
+        return self._bagOutput or 0
+    end
+    function EntityPlayerMT:SetBagOfCraftingOutput(itemId)
+        self._bagOutput = itemId or 0
+    end
     _G.EntityPlayer = EntityPlayerMT
 
     local EntityPickupMT = {}
@@ -1393,7 +1449,14 @@ function MockIsaac.Reset(profile)
     function EntityProjectileMT:GetData() return self._data end
     function EntityProjectileMT:ToProjectile() return self end
     function EntityProjectileMT:Exists() return not self._removed end
-    function EntityProjectileMT:Die() self:Remove() end
+    function EntityProjectileMT:HasEntityFlags(flag) return ((self.EntityFlags or 0) & flag) == flag end
+    function EntityProjectileMT:AddEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) | flag end
+    function EntityProjectileMT:HasProjectileFlags(flag) return ((self.ProjectileFlags or 0) & flag) == flag end
+    function EntityProjectileMT:AddProjectileFlags(flag) self.ProjectileFlags = (self.ProjectileFlags or 0) | flag end
+    function EntityProjectileMT:Die()
+        self._dieCalls = (self._dieCalls or 0) + 1
+        self:Remove()
+    end
     function EntityProjectileMT:Remove()
         self._removed = true
         for i, e in ipairs(state.entities) do
@@ -1517,6 +1580,12 @@ function MockIsaac.Reset(profile)
         end,
         SpawnGridEntity = function() return true end,
         GetEntities = function() return state.entities end,
+        GetRenderScrollOffset = function()
+            return VectorCtor(state.renderScrollOffset.X, state.renderScrollOffset.Y)
+        end,
+        GetRenderMode = function()
+            return state.renderMode
+        end,
     }
     _G.Room = roomObj
 
@@ -1573,7 +1642,8 @@ function MockIsaac.Reset(profile)
             if eType == EntityType.ENTITY_PICKUP then
                 return MockIsaac.SpawnPickup(variant, subType, pos, { velocity = vel, spawner = spawner, seed = seed })
             elseif eType == EntityType.ENTITY_TEAR then
-                return MockIsaac.SpawnTear(pos, vel, spawner, { variant = variant, subType = subType, seed = seed })
+                -- Real Isaac.Spawn(ENTITY_TEAR) defaults Height to -5 (near floor) unless explicitly raised.
+                return MockIsaac.SpawnTear(pos, vel, spawner, { variant = variant, subType = subType, seed = seed, height = -5 })
             elseif eType == EntityType.ENTITY_PROJECTILE then
                 return MockIsaac.SpawnProjectile(pos, vel, spawner, { variant = variant, subType = subType, seed = seed })
             elseif eType >= 10 and eType < 1000 then
@@ -1589,8 +1659,20 @@ function MockIsaac.Reset(profile)
                 InitSeed = seed or allocSeed(),
                 Index = allocIndex(),
                 _data = {},
+                _sprite = SpriteCtor(),
+                _removed = false,
                 GetData = function(self) return self._data end,
-                Remove = function(self) self._removed = true end,
+                GetSprite = function(self) return self._sprite end,
+                Exists = function(self) return not self._removed end,
+                Remove = function(self)
+                    self._removed = true
+                    for i, ent in ipairs(state.entities) do
+                        if ent == self then
+                            table.remove(state.entities, i)
+                            break
+                        end
+                    end
+                end,
             }
             table.insert(state.entities, e)
             return e
@@ -1698,13 +1780,28 @@ function MockIsaac.Reset(profile)
             Name = name,
             APIVersion = apiVersion,
         }
-        function mod:AddCallback(callbackId, fn, param)
+        local function addCb(self, callbackId, priority, fn, param)
             state.callbacks[callbackId] = state.callbacks[callbackId] or {}
+            state.nextCallbackSeq = (state.nextCallbackSeq or 0) + 1
             table.insert(state.callbacks[callbackId], {
                 mod = self,
                 fn = fn,
                 param = param,
+                priority = priority or 0,
+                seq = state.nextCallbackSeq,
             })
+            table.sort(state.callbacks[callbackId], function(a, b)
+                if a.priority ~= b.priority then
+                    return a.priority < b.priority
+                end
+                return a.seq < b.seq
+            end)
+        end
+        function mod:AddCallback(callbackId, fn, param)
+            addCb(self, callbackId, 0, fn, param)
+        end
+        function mod:AddPriorityCallback(callbackId, priority, fn, param)
+            addCb(self, callbackId, priority, fn, param)
         end
         function mod:RemoveCallback(callbackId, fn)
             local list = state.callbacks[callbackId]
@@ -1749,6 +1846,18 @@ end
 
 function MockIsaac.SetCurses(mask)
     state.curses = mask or 0
+end
+
+function MockIsaac.SetRenderScrollOffset(vec)
+    if vec == nil then
+        state.renderScrollOffset = Vector(0, 0)
+    else
+        state.renderScrollOffset = Vector(vec.X or 0, vec.Y or 0)
+    end
+end
+
+function MockIsaac.SetRenderMode(mode)
+    state.renderMode = mode ~= nil and mode or RenderMode.RENDER_NORMAL
 end
 
 function MockIsaac.SetDoor(slot, pos)
@@ -1844,9 +1953,11 @@ function MockIsaac.CreatePlayer(playerType, opts)
         ControllerIndex = controllerIndex,
         _data = {},
         _collectibles = {},
+        _innateCollectibles = opts.innateCollectibles or {},
         _collectibleHistory = {},
         _itemRngs = {},
         _dropRng = dropRng,
+        _bagOutput = opts.bagOutput or 0,
         _hearts = opts.hearts ~= nil and opts.hearts or 6,
         _maxHearts = opts.maxHearts ~= nil and opts.maxHearts or 6,
         _soulHearts = opts.soulHearts or 0,
@@ -2002,6 +2113,9 @@ function MockIsaac.SpawnProjectile(pos, vel, spawner, opts)
         Velocity = vel or Vector(0, 5),
         SpawnerEntity = spawner,
         Damage = opts.damage or 1,
+        EntityFlags = opts.entityFlags or 0,
+        ProjectileFlags = opts.projectileFlags or 0,
+        _dieCalls = 0,
         InitSeed = opts.seed or MockIsaac._allocSeed(),
         Index = MockIsaac._allocIndex(),
         _data = {},

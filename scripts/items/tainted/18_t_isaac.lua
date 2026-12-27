@@ -23,6 +23,7 @@ local ECHO_CORE_BASE_DAMAGE_MULT = 0.65
 local ECHO_CORE_MIN_DAMAGE = 3.0
 local ECHO_CORE_TEAR_SCALE = 0.85
 local ECHO_CORE_SPRITE_ANM2 = "gfx/effects/apex_q5_aura.anm2"
+local RENDER_WATER_REFLECT_FALLBACK = 5
 
 local QUALITY_BONUSES = {
     [0] = { damage = 0.25, firedelay = 0.15, luck = 0.25, echoCore = 0 },
@@ -424,6 +425,8 @@ local function fireEchoCoreVolley(player, playerPos, target, echoCores, baseAngl
             local tear = (type(ent.ToTear) == "function") and ent:ToTear() or ent
             tear.CollisionDamage = tearDamage
             tear.Scale = ECHO_CORE_TEAR_SCALE
+            tear.Height = -23.75
+            tear.FallingSpeed = -2.0
             if type(tear.AddTearFlags) == "function" and TearFlags ~= nil then
                 if TearFlags.TEAR_HOMING ~= nil then
                     tear:AddTearFlags(TearFlags.TEAR_HOMING)
@@ -559,11 +562,64 @@ local function onPostPeffectUpdate(_, player)
     end
 end
 
+local function isWaterReflectPass(room)
+    if not room or type(room.GetRenderMode) ~= "function" then
+        return false
+    end
+    local ok, mode = pcall(room.GetRenderMode, room)
+    if not ok or type(mode) ~= "number" then
+        return false
+    end
+    local reflectMode = (RenderMode ~= nil and type(RenderMode.RENDER_WATER_REFLECT) == "number")
+        and RenderMode.RENDER_WATER_REFLECT
+        or RENDER_WATER_REFLECT_FALLBACK
+    return mode == reflectMode
+end
+
+local function computeScreenPos(worldPos, renderOffset, room)
+    if Isaac == nil or type(Isaac.WorldToScreen) ~= "function" or not worldPos then
+        return nil
+    end
+    local screenPos = Isaac.WorldToScreen(worldPos)
+    if not screenPos then
+        return nil
+    end
+    local x = screenPos.X
+    local y = screenPos.Y
+    if renderOffset ~= nil and (type(renderOffset) == "table" or type(renderOffset) == "userdata") then
+        local okOff, ox, oy = pcall(function()
+            return renderOffset.X, renderOffset.Y
+        end)
+        if okOff and type(ox) == "number" and type(oy) == "number" then
+            x = x + ox
+            y = y + oy
+        end
+    end
+    if room and type(room.GetRenderScrollOffset) == "function" then
+        local okScroll, scroll = pcall(room.GetRenderScrollOffset, room)
+        if okScroll and scroll ~= nil then
+            local okXY, sx, sy = pcall(function()
+                return scroll.X, scroll.Y
+            end)
+            if okXY and type(sx) == "number" and type(sy) == "number" then
+                x = x - sx
+                y = y - sy
+            end
+        end
+    end
+    return Vector(x, y)
+end
+
 local function onPostPlayerRender(_, player, renderOffset)
     if not player or not isPlayerAlive(player) or not hasEchoingChest(player) or SaveManagerRef == nil then
         return
     end
     if Isaac == nil or type(Isaac.WorldToScreen) ~= "function" then
+        return
+    end
+    local game = getGame()
+    local room = (game and type(game.GetRoom) == "function") and game:GetRoom() or nil
+    if isWaterReflectPass(room) then
         return
     end
     local data = ensureRelicData(player)
@@ -581,13 +637,11 @@ local function onPostPlayerRender(_, player, renderOffset)
     local pKey = getEntityKey(player)
     local baseAngle = (pKey and orbitAngleByPlayer[pKey]) or 0
     local visibleCount = math.min(data.echoCores, MAX_VISIBLE_ECHO_CORES)
-    local offsetX = (renderOffset and renderOffset.X) or 0
-    local offsetY = (renderOffset and renderOffset.Y) or 0
     for i = 1, visibleCount do
         local worldPos = playerPos + getOrbitalOffset(i, visibleCount, baseAngle)
-        local screenPos = Isaac.WorldToScreen(worldPos)
+        local screenPos = computeScreenPos(worldPos, renderOffset, room)
         if screenPos then
-            pcall(spr.Render, spr, Vector(screenPos.X + offsetX, screenPos.Y + offsetY))
+            pcall(spr.Render, spr, screenPos)
         end
     end
 end

@@ -18,6 +18,7 @@ local SAFE_FORBIDDEN_DIST = 56
 local SAFE_EXISTING_DIST = 48
 local WALL_MARGIN = 40
 local FALLBACK_WALL_MARGIN = 20
+local RENDER_WATER_REFLECT_FALLBACK = 5
 
 local modRef = nil
 local hooksRef = nil
@@ -138,6 +139,85 @@ local function getPickupData(pickup)
     return nil
 end
 
+local function rehydrateAltarData(pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return nil
+    end
+    local data = getPickupData(pickup)
+    if not data then
+        return nil
+    end
+    if data.ApexAltarPaid == true or data.ApexIsAltar == true then
+        return data
+    end
+    if pickup.InitSeed == nil then
+        return data
+    end
+    local runState = SaveManager.GetRunState()
+    local unpaidMap = type(runState) == "table" and runState.unpaidAltars or nil
+    if type(unpaidMap) ~= "table" then
+        return data
+    end
+    local entry = unpaidMap[tostring(pickup.InitSeed)]
+    if type(entry) == "table" and pickup.SubType == entry.itemId then
+        data.ApexIsAltar = true
+        data.ApexIsQ5 = true
+        data.ApexOwnerSlotKey = entry.slotKey
+        data.ApexOwnerRelicKey = entry.relicKey
+        data.ApexRelicId = entry.itemId
+        data.ApexAltarPaid = false
+    end
+    return data
+end
+
+local function isWaterReflectPass(room)
+    if not room or type(room.GetRenderMode) ~= "function" then
+        return false
+    end
+    local ok, mode = pcall(room.GetRenderMode, room)
+    if not ok or type(mode) ~= "number" then
+        return false
+    end
+    local reflectMode = (RenderMode ~= nil and type(RenderMode.RENDER_WATER_REFLECT) == "number")
+        and RenderMode.RENDER_WATER_REFLECT
+        or RENDER_WATER_REFLECT_FALLBACK
+    return mode == reflectMode
+end
+
+local function computeScreenPos(worldPos, renderOffset, room)
+    if Isaac == nil or type(Isaac.WorldToScreen) ~= "function" or not worldPos then
+        return nil
+    end
+    local screenPos = Isaac.WorldToScreen(worldPos)
+    if not screenPos then
+        return nil
+    end
+    local x = screenPos.X
+    local y = screenPos.Y
+    if renderOffset ~= nil and (type(renderOffset) == "table" or type(renderOffset) == "userdata") then
+        local okOff, ox, oy = pcall(function()
+            return renderOffset.X, renderOffset.Y
+        end)
+        if okOff and type(ox) == "number" and type(oy) == "number" then
+            x = x + ox
+            y = y + oy
+        end
+    end
+    if room and type(room.GetRenderScrollOffset) == "function" then
+        local okScroll, scroll = pcall(room.GetRenderScrollOffset, room)
+        if okScroll and scroll ~= nil then
+            local okXY, sx, sy = pcall(function()
+                return scroll.X, scroll.Y
+            end)
+            if okXY and type(sx) == "number" and type(sy) == "number" then
+                x = x - sx
+                y = y - sy
+            end
+        end
+    end
+    return Vector(x, y)
+end
+
 local function getNum(obj, methodName)
     if not obj or type(obj[methodName]) ~= "function" then
         return 0
@@ -197,7 +277,7 @@ end
 
 local function collectEligiblePassives(player)
     local candidates = {}
-    if not player or type(player.GetCollectibleNum) ~= "function" then
+    if not player then
         return candidates
     end
     if Isaac == nil or type(Isaac.GetItemConfig) ~= "function" then
@@ -208,27 +288,86 @@ local function collectEligiblePassives(player)
         return candidates
     end
 
-    local maxId = (CollectibleType ~= nil and type(CollectibleType.NUM_COLLECTIBLES) == "number")
-        and CollectibleType.NUM_COLLECTIBLES
-        or 733
-    if type(itemConfig.GetCollectibles) == "function" then
-        local ok, list = pcall(itemConfig.GetCollectibles, itemConfig)
-        if ok and list ~= nil and type(list.Size) == "number" and list.Size > 0 then
-            maxId = list.Size
+    local pType = nil
+    if type(player.GetPlayerType) == "function" then
+        local okType, val = pcall(player.GetPlayerType, player)
+        if okType and type(val) == "number" then
+            pType = val
+        end
+    end
+    local lostType = (PlayerType ~= nil and type(PlayerType.PLAYER_THELOST) == "number") and PlayerType.PLAYER_THELOST or 10
+    local lilithType = (PlayerType ~= nil and type(PlayerType.PLAYER_LILITH) == "number") and PlayerType.PLAYER_LILITH or 13
+    local holyMantleId = (CollectibleType ~= nil and type(CollectibleType.COLLECTIBLE_HOLY_MANTLE) == "number")
+        and CollectibleType.COLLECTIBLE_HOLY_MANTLE
+        or 313
+    local incubusId = (CollectibleType ~= nil and type(CollectibleType.COLLECTIBLE_INCUBUS) == "number")
+        and CollectibleType.COLLECTIBLE_INCUBUS
+        or 360
+
+    local excluded = getExcludedItemSet()
+
+    local function considerItem(id, count)
+        if type(id) ~= "number" or id <= 0 or type(count) ~= "number" or count <= 0 then
+            return
+        end
+        if excluded[id] or Registry.IsApexRelic(id) then
+            return
+        end
+        if pType == lostType and id == holyMantleId then
+            return
+        end
+        local eligibleCount = math.floor(count)
+        if pType == lilithType and id == incubusId then
+            -- Never sacrifice Lilith's last Incubus copy (prevents blindfolded soft-lock).
+            eligibleCount = eligibleCount - 1
+        end
+        if eligibleCount <= 0 then
+            return
+        end
+        local cfg = itemConfig:GetCollectible(id)
+        if cfg and isPassiveItemType(cfg) and not isQuestConfig(cfg) then
+            for _ = 1, eligibleCount do
+                candidates[#candidates + 1] = id
+            end
         end
     end
 
-    local excluded = getExcludedItemSet()
+    if type(player.GetCollectiblesList) == "function" then
+        local okList, list = pcall(player.GetCollectiblesList, player)
+        if okList and type(list) == "table" then
+            local ownedIds = {}
+            for id, count in pairs(list) do
+                if type(id) == "number" and id > 0 and type(count) == "number" and count > 0 then
+                    ownedIds[#ownedIds + 1] = id
+                end
+            end
+            table.sort(ownedIds)
+            for _, id in ipairs(ownedIds) do
+                considerItem(id, list[id])
+            end
+            return candidates
+        end
+    end
+
+    if type(player.GetCollectibleNum) ~= "function" then
+        return candidates
+    end
+
+    local maxId = (CollectibleType ~= nil and type(CollectibleType.NUM_COLLECTIBLES) == "number")
+        and (CollectibleType.NUM_COLLECTIBLES - 1)
+        or 732
+    if type(itemConfig.GetCollectibles) == "function" then
+        local ok, list = pcall(itemConfig.GetCollectibles, itemConfig)
+        if ok and list ~= nil and type(list.Size) == "number" and list.Size > 0 then
+            maxId = list.Size - 1
+        end
+    end
+
     for id = 1, maxId do
         if not excluded[id] and not Registry.IsApexRelic(id) then
-            local okCount, count = pcall(player.GetCollectibleNum, player, id, true)
+            local okCount, count = pcall(player.GetCollectibleNum, player, id, true, true)
             if okCount and type(count) == "number" and count > 0 then
-                local cfg = itemConfig:GetCollectible(id)
-                if cfg and isPassiveItemType(cfg) and not isQuestConfig(cfg) then
-                    for _ = 1, count do
-                        candidates[#candidates + 1] = id
-                    end
-                end
+                considerItem(id, count)
             end
         end
     end
@@ -439,11 +578,15 @@ local function onPreSpawnCleanAward()
     return nil
 end
 
+local function onPostPickupInit(_, pickup)
+    rehydrateAltarData(pickup)
+end
+
 local function onPrePickupCollision(_, pickup, collider)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return nil
     end
-    local data = getPickupData(pickup)
+    local data = rehydrateAltarData(pickup)
     if not data or data.ApexIsAltar ~= true then
         return nil
     end
@@ -470,14 +613,19 @@ local function getRenderFingerprint(owner, relicDef)
     return ownerKey .. "|" .. relicKey .. "|" .. pType .. "|" .. itemCount .. "|" .. coins .. "|" .. red .. "|" .. soul
 end
 
-local function onPostPickupRender(_, pickup)
+local function onPostPickupRender(_, pickup, renderOffset)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
     end
     if not isEntityAlive(pickup) then
         return
     end
-    local data = getPickupData(pickup)
+    local game = getGame()
+    local room = (game and type(game.GetRoom) == "function") and game:GetRoom() or nil
+    if isWaterReflectPass(room) then
+        return
+    end
+    local data = rehydrateAltarData(pickup)
     if not data or data.ApexIsAltar ~= true or data.ApexAltarPaid == true then
         return
     end
@@ -510,7 +658,7 @@ local function onPostPickupRender(_, pickup)
     if label == "" then
         return
     end
-    local screenPos = Isaac.WorldToScreen(pickup.Position)
+    local screenPos = computeScreenPos(pickup.Position, renderOffset, room)
     if not screenPos then
         return
     end
@@ -525,6 +673,7 @@ local function unregisterCallbacks(mod)
     mod:RemoveCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     mod:RemoveCallback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD, onPreSpawnCleanAward)
+    mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit)
     mod:RemoveCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision)
     mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_RENDER, onPostPickupRender)
 end
@@ -545,8 +694,14 @@ function AltarManager.Init(mod, hooks)
     modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     modRef:AddCallback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD, onPreSpawnCleanAward)
+    modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit, PickupVariant.PICKUP_COLLECTIBLE)
     modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision, PickupVariant.PICKUP_COLLECTIBLE)
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_RENDER, onPostPickupRender, PickupVariant.PICKUP_COLLECTIBLE)
+end
+
+function AltarManager.IsUnpaidAltarPickup(pickup)
+    local data = rehydrateAltarData(pickup)
+    return data ~= nil and data.ApexIsAltar == true and data.ApexAltarPaid ~= true
 end
 
 function AltarManager.IsMomBossRoom()
@@ -842,6 +997,19 @@ function AltarManager.TrySpawnMomAltars()
                 data.ApexRelicId = target.relicDef.itemId
                 data.ApexAltarPaid = false
             end
+            if pickup.InitSeed ~= nil then
+                local runState = SaveManager.GetRunState()
+                if type(runState) == "table" then
+                    if type(runState.unpaidAltars) ~= "table" then
+                        runState.unpaidAltars = {}
+                    end
+                    runState.unpaidAltars[tostring(pickup.InitSeed)] = {
+                        slotKey = target.slotKey,
+                        relicKey = target.relicDef.key,
+                        itemId = target.relicDef.itemId,
+                    }
+                end
+            end
             occupied[#occupied + 1] = pickup.Position or pos
             SaveManager.MarkRelicSpawned(target.slotKey)
             spawned = spawned + 1
@@ -865,7 +1033,7 @@ function AltarManager.TryPurchaseAltar(pickup, player)
     if pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return false
     end
-    local data = getPickupData(pickup)
+    local data = rehydrateAltarData(pickup)
     if not data or data.ApexIsAltar ~= true then
         return false
     end
@@ -892,6 +1060,12 @@ function AltarManager.TryPurchaseAltar(pickup, player)
     local plan = AltarManager.EvaluateCost(player, relicDef)
 
     data.ApexAltarPaid = true
+    if pickup.InitSeed ~= nil then
+        local runState = SaveManager.GetRunState()
+        if type(runState) == "table" and type(runState.unpaidAltars) == "table" then
+            runState.unpaidAltars[tostring(pickup.InitSeed)] = nil
+        end
+    end
 
     applyCost(player, plan, pickup.InitSeed)
 

@@ -628,4 +628,151 @@ return {
         itemConfig.GetCollectible = origGetCollectible
         Isaac.RenderText = origRender2
     end,
+
+    ["unpaid altar survives GetData wipe (room re-entry & Save and Continue), enforces payment, renders price, and rejects P2"] = function()
+        local AltarManager, PoolManager, SaveManager, Registry, mod = setupEnv()
+        registerVanillaTestItems()
+        setMomRoom()
+
+        -- Two Local Co-op Isaacs (same character!) to verify owner slot persistence across wipes
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0, hearts = 6, maxHearts = 6 })
+        local p2 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 1, hearts = 6, maxHearts = 6 })
+        local slot1 = SaveManager.GetPlayerSlotKey(p1)
+        local genesisId = Registry.GetByKey("isaac").itemId
+
+        assert(AltarManager.TrySpawnMomAltars() == 2)
+        local altar1 = findAltarForSlot(slot1)
+        assert(altar1 ~= nil)
+        local seedKey1 = tostring(altar1.InitSeed)
+        assert(SaveManager.GetRunState().unpaidAltars[seedKey1] ~= nil, "Expected unpaid altar persisted in SaveManager.unpaidAltars")
+
+        -- 1) Simulate room exit/re-entry: wipe pickup:GetData() completely and fire MC_POST_PICKUP_INIT
+        altar1._data = {}
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, altar1.Variant, altar1)
+        assert(altar1:GetData().ApexIsAltar == true, "Expected MC_POST_PICKUP_INIT to rehydrate ApexIsAltar")
+        assert(altar1:GetData().ApexIsQ5 == true, "Expected MC_POST_PICKUP_INIT to rehydrate ApexIsQ5")
+        assert(altar1:GetData().ApexOwnerSlotKey == slot1, "Expected MC_POST_PICKUP_INIT to rehydrate ApexOwnerSlotKey")
+
+        -- 2) Simulate full Save & Continue across a fresh Lua VM (fresh entity with same InitSeed & empty GetData)
+        local savedSeed1 = altar1.InitSeed
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        local savedJson = mod:LoadData()
+        assert(type(savedJson) == "string" and #savedJson > 0, "Expected serialized save envelope")
+
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local reloadedMod = RegisterMod("ApexRelicsAltarTest", 1)
+        reloadedMod:SaveData(savedJson)
+        loadFresh("scripts.core.compat")
+        Registry = loadFresh("scripts.core.registry")
+        Registry.ResolveItemIds()
+        SaveManager = loadFresh("scripts.core.save_manager")
+        SaveManager.Init(reloadedMod)
+        PoolManager = loadFresh("scripts.core.pool_manager")
+        PoolManager.Init(reloadedMod)
+        AltarManager = loadFresh("scripts.core.altar_manager")
+        AltarManager.Init(reloadedMod)
+        registerVanillaTestItems()
+        setMomRoom()
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        assert(SaveManager.GetRunState().unpaidAltars[seedKey1] ~= nil, "Expected unpaidAltars restored after Save & Continue")
+
+        local p1Reload = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0, hearts = 6, maxHearts = 6 })
+        local p2Reload = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 1, hearts = 6, maxHearts = 6 })
+        local reloadedAltar = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, genesisId, Vector(200, 200), { seed = savedSeed1 })
+
+        -- Fresh pickup has empty GetData WITHOUT firing MC_POST_PICKUP_INIT: direct lookup/render/collision must rehydrate
+        assert(AltarManager.IsUnpaidAltarPickup(reloadedAltar) == true, "Expected IsUnpaidAltarPickup to rehydrate and return true")
+
+        reloadedAltar._data = {}
+        local rendered = {}
+        local origRender = Isaac.RenderText
+        Isaac.RenderText = function(str)
+            rendered[#rendered + 1] = str
+        end
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, reloadedAltar.Variant, reloadedAltar, Vector(0, 0))
+        Isaac.RenderText = origRender
+        assert(#rendered == 1 and rendered[1] == "1 Heart",
+            "Expected 1 price label '1 Heart' rendered after GetData wipe, got count=" .. tostring(#rendered) .. " val=" .. tostring(rendered[1]))
+
+        -- P2 Isaac (same character!) must still be rejected after Save & Continue + GetData wipe
+        reloadedAltar._data = {}
+        assert(PoolManager.IsAllowedOwner(reloadedAltar, p2Reload) == false, "Unauthorized P2 Isaac must be rejected after GetData wipe")
+        local colP2 = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, reloadedAltar.Variant, reloadedAltar, p2Reload, false)
+        assert(colP2 == false, "Unauthorized P2 collision must be blocked after GetData wipe")
+        assert(p2Reload:GetHearts() == 6 and not p2Reload:HasCollectible(genesisId), "P2 must neither pay nor steal altar")
+        assert(reloadedAltar:Exists() == true, "Altar must remain intact after P2 rejection")
+
+        -- P1 Isaac touching altar after GetData wipe must STILL enforce payment (no free-altar exploit!)
+        reloadedAltar._data = {}
+        local colP1 = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, reloadedAltar.Variant, reloadedAltar, p1Reload, false)
+        assert(colP1 == false, "Authorized P1 altar purchase must cancel vanilla pickup")
+        assert(p1Reload:GetHearts() == 4, "Expected P1 to pay 1 full heart (6 -> 4) after GetData wipe, got " .. tostring(p1Reload:GetHearts()))
+        assert(p1Reload:HasCollectible(genesisId) == true, "Expected P1 to receive Genesis Die")
+        assert(reloadedAltar:Exists() == false, "Expected altar removed after purchase")
+        assert(SaveManager.GetRunState().unpaidAltars[seedKey1] == nil, "Expected unpaidAltars entry deleted once paid")
+    end,
+
+    ["Lilith Incubus and The Lost Holy Mantle are never sacrificed or miscounted"] = function()
+        local AltarManager, _, SaveManager, Registry = setupEnv()
+        registerVanillaTestItems()
+        T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_INCUBUS, { Name = "Incubus", Type = ItemType.ITEM_FAMILIAR, Quality = 4 })
+        T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_HOLY_MANTLE, { Name = "Holy Mantle", Type = ItemType.ITEM_PASSIVE, Quality = 4 })
+        setMomRoom()
+
+        -- 1) Lilith with Incubus (360) + 1 passive -> evaluates as non-passive (heart fallback), NEVER removes Incubus
+        local lilithDef = Registry.GetByKey("lilith")
+        local lilith = T.CreatePlayer(PlayerType.PLAYER_LILITH, { controllerIndex = 0, hearts = 6, maxHearts = 6 })
+        lilith:AddCollectible(CollectibleType.COLLECTIBLE_INCUBUS, 0, true)
+        lilith:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true)
+
+        local planLilith = AltarManager.EvaluateCost(lilith, lilithDef)
+        assert(planLilith.kind == "heart", "Lilith with only Incubus + 1 passive must fall back to heart cost, got " .. tostring(planLilith.kind))
+        local altarLilith = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, lilithDef.itemId, Vector(200, 200), { seed = 4901 })
+        altarLilith:GetData().ApexIsAltar = true
+        altarLilith:GetData().ApexIsQ5 = true
+        altarLilith:GetData().ApexOwnerSlotKey = SaveManager.GetPlayerSlotKey(lilith)
+        altarLilith:GetData().ApexOwnerRelicKey = lilithDef.key
+        altarLilith:GetData().ApexRelicId = lilithDef.itemId
+        assert(AltarManager.TryPurchaseAltar(altarLilith, lilith) == true)
+        assert(lilith:HasCollectible(CollectibleType.COLLECTIBLE_INCUBUS) == true, "Lilith's last Incubus must NEVER be removed")
+        assert(lilith:HasCollectible(CollectibleType.COLLECTIBLE_SAD_ONION) == true, "Sad Onion must not be removed on heart fallback")
+        assert(lilith:GetHearts() == 4, "Expected heart fallback to deduct 1 full heart")
+
+        -- 2) The Lost with Holy Mantle (313) (both owned AND innate) + 1 passive -> evaluates as free, NEVER removes/counts Mantle
+        local AltarManager2, _, SaveManager2, Registry2 = setupEnv()
+        registerVanillaTestItems()
+        T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_HOLY_MANTLE, { Name = "Holy Mantle", Type = ItemType.ITEM_PASSIVE, Quality = 4 })
+        setMomRoom()
+        local lostDef = Registry2.GetByKey("lost")
+        local lost = T.CreatePlayer(PlayerType.PLAYER_THELOST, {
+            controllerIndex = 0,
+            hearts = 0,
+            maxHearts = 0,
+            soulHearts = 1,
+            innateCollectibles = { [CollectibleType.COLLECTIBLE_HOLY_MANTLE] = 1 },
+        })
+        lost:AddCollectible(CollectibleType.COLLECTIBLE_HOLY_MANTLE, 0, true)
+        lost:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true)
+
+        local planLost = AltarManager2.EvaluateCost(lost, lostDef)
+        assert(planLost.kind == "free", "The Lost with Holy Mantle + 1 passive must evaluate as 'free', got " .. tostring(planLost.kind))
+
+        -- Also verify fallback path (without GetCollectiblesList) ignores innate Mantle via IgnoreSpoof=true and excludes owned Mantle
+        local savedGetList = EntityPlayer.GetCollectiblesList
+        EntityPlayer.GetCollectiblesList = nil
+        local planLostFallback = AltarManager2.EvaluateCost(lost, lostDef)
+        EntityPlayer.GetCollectiblesList = savedGetList
+        assert(planLostFallback.kind == "free", "Fallback loop must also ignore/exclude Holy Mantle for The Lost")
+
+        local altarLost = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, lostDef.itemId, Vector(200, 200), { seed = 4902 })
+        altarLost:GetData().ApexIsAltar = true
+        altarLost:GetData().ApexIsQ5 = true
+        altarLost:GetData().ApexOwnerSlotKey = SaveManager2.GetPlayerSlotKey(lost)
+        altarLost:GetData().ApexOwnerRelicKey = lostDef.key
+        altarLost:GetData().ApexRelicId = lostDef.itemId
+        assert(AltarManager2.TryPurchaseAltar(altarLost, lost) == true)
+        assert(lost:HasCollectible(CollectibleType.COLLECTIBLE_HOLY_MANTLE) == true, "The Lost's Holy Mantle must NEVER be removed")
+        assert(lost:HasCollectible(CollectibleType.COLLECTIBLE_SAD_ONION) == true, "The Lost's single passive must remain on free trial")
+        assert(lost:HasCollectible(lostDef.itemId) == true)
+    end,
 }

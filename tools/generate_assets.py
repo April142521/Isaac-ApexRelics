@@ -699,7 +699,7 @@ def generate_aura_assets() -> None:
         f'          <Frame XPosition="0" YPosition="0" XPivot="32" YPivot="32" XCrop="{i * 64}" YCrop="0" '
         f'Width="64" Height="64" XScale="100" YScale="100" Delay="3" Visible="true" '
         f'RedTint="255" GreenTint="255" BlueTint="255" AlphaTint="220" '
-        f'RedOffset="0" GreenOffset="0" BlueOffset="0" Rotation="{i * 15}" Interpolated="true"/>'
+        f'RedOffset="0" GreenOffset="0" BlueOffset="0" Rotation="0" Interpolated="true"/>'
         for i in range(4)
     )
     star_frames = "\n".join(

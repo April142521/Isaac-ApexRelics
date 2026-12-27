@@ -39,6 +39,8 @@ local function defaultRunState()
     return {
         altarSpawned = false,
         players = {},
+        unpaidAltars = {},
+        naturalPedestals = {},
     }
 end
 
@@ -75,6 +77,27 @@ local function sanitizeConfig(raw)
     return clean
 end
 
+local function sanitizePedestalMap(rawMap)
+    local out = {}
+    if type(rawMap) ~= "table" then
+        return out
+    end
+    for seedKey, entry in pairs(rawMap) do
+        if type(seedKey) == "string" and seedKey ~= "" and type(entry) == "table" then
+            if type(entry.slotKey) == "string" and entry.slotKey ~= ""
+                and type(entry.relicKey) == "string" and entry.relicKey ~= ""
+                and type(entry.itemId) == "number" and entry.itemId > 0 then
+                out[seedKey] = {
+                    slotKey = entry.slotKey,
+                    relicKey = entry.relicKey,
+                    itemId = math.floor(entry.itemId),
+                }
+            end
+        end
+    end
+    return out
+end
+
 local function sanitizeRunState(raw)
     local clean = defaultRunState()
     if type(raw) ~= "table" then
@@ -92,6 +115,8 @@ local function sanitizeRunState(raw)
             end
         end
     end
+    clean.unpaidAltars = sanitizePedestalMap(raw.unpaidAltars)
+    clean.naturalPedestals = sanitizePedestalMap(raw.naturalPedestals)
     return clean
 end
 
@@ -152,6 +177,15 @@ local function ensureState()
     end
     if runState == nil then
         runState = defaultRunState()
+    end
+    if type(runState.players) ~= "table" then
+        runState.players = {}
+    end
+    if type(runState.unpaidAltars) ~= "table" then
+        runState.unpaidAltars = {}
+    end
+    if type(runState.naturalPedestals) ~= "table" then
+        runState.naturalPedestals = {}
     end
 end
 
@@ -268,6 +302,8 @@ end
 local function onUseRKey(_)
     ensureState()
     runState.altarSpawned = false
+    runState.unpaidAltars = {}
+    runState.naturalPedestals = {}
     for _, pState in pairs(runState.players) do
         if type(pState) == "table" then
             if pState.collected then

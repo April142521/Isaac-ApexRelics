@@ -41,6 +41,7 @@ local function setupEnv()
         Registry = Registry,
         SaveManager = SaveManager,
         Q5Vfx = Q5Vfx,
+        PoolManager = PoolManager,
     }
     IsaacRelic.Init(mod, ctx)
 
@@ -583,5 +584,118 @@ return {
         player:AddCacheFlags(CacheFlag.CACHE_FIREDELAY)
         player:EvaluateItems()
         assert(player.MaxFireDelay == -0.8, "Expected MaxFireDelay never raised above incoming -0.8, got " .. tostring(player.MaxFireDelay))
+    end,
+
+    test_d6_reroll_into_foreign_apex_relic_imprints_floors_and_sanitizes_with_3_elem_return = function()
+        local env = setupEnv()
+        local player = env.player
+        local magDef = env.Registry.GetByKey("magdalene")
+        local before = snapshotStats(player)
+
+        local pickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(300, 260), { seed = 55101 })
+
+        -- Direct callback check verifies strict 3-element return table (zero trailing nil holes)
+        local rng = player:GetCollectibleRNG(CollectibleType.COLLECTIBLE_D6)
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_D6, CollectibleType.COLLECTIBLE_D6, rng, player, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        local morphRet = T.FireCallback(
+            ModCallbacks.MC_PRE_PICKUP_MORPH,
+            pickup.Variant,
+            pickup,
+            EntityType.ENTITY_PICKUP,
+            PickupVariant.PICKUP_COLLECTIBLE,
+            magDef.itemId,
+            true,
+            true,
+            false
+        )
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_D6, CollectibleType.COLLECTIBLE_D6, rng, player, 0, ActiveSlot.SLOT_PRIMARY, 0)
+
+        assert(type(morphRet) == "table", "Expected table replacement from MC_PRE_PICKUP_MORPH on foreign Apex roll")
+        assert(#morphRet == 3 and morphRet[4] == nil and morphRet[5] == nil and morphRet[6] == nil,
+            "MC_PRE_PICKUP_MORPH must return strict 3-element table without trailing nil holes")
+        assert(not env.Registry.IsApexRelic(morphRet[3]), "Foreign Apex Relic must be sanitized away")
+        assert(env.Compat.GetItemQuality(morphRet[3]) >= 1, "Sanitized replacement must still enforce quality floor >= 1")
+
+        resetBaseStatsAndEval(player)
+        local after = snapshotStats(player)
+        assert(anyStatImproved(before, after), "Genesis Die must STILL imprint permanent stats when D6 rolls into foreign Apex Relic")
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pickup) == 1, "Quality floor must advance to 1")
+
+        -- End-to-end Morph through EntityPickup:Morph also sanitizes, imprints, and applies quality floor >= 2
+        d6Reroll(player, pickup, magDef.itemId)
+        assert(not env.Registry.IsApexRelic(pickup.SubType), "Foreign Apex Relic must never land on pedestal")
+        assert(env.Compat.GetItemQuality(pickup.SubType) >= 2, "Second D6 reroll must enforce quality floor >= 2")
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pickup) == 2, "Quality floor must advance to 2")
+    end,
+
+    test_real_dice_floor_effect_0_indexed_subtypes_and_distance = function()
+        local env = setupEnv()
+        local player = env.player
+        local room = Game():GetRoom()
+        local level = Game():GetLevel()
+        room:SetType(RoomType.ROOM_DICE)
+
+        -- Simulate real room XML where desc.Data.Subtype is 0 and Dice Room pip lives on DICE_FLOOR.SubType (0-indexed)
+        local roomIdx = 84
+        local origDesc = level.GetCurrentRoomDesc
+        level.GetCurrentRoomDesc = function()
+            return { SafeGridIndex = roomIdx, ListIndex = roomIdx, Data = { Type = RoomType.ROOM_DICE, Subtype = 0 } }
+        end
+
+        local dicePos = Vector(320, 280)
+
+        -- 1-pip (SubType=0), 2-pip (1), 3-pip (2), 5-pip (4) must ALL be rejected
+        for _, badSub in ipairs({ 0, 1, 2, 4 }) do
+            T.ClearRoomEntities()
+            roomIdx = roomIdx + 1
+            T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+            local eff = Game():Spawn(EntityType.ENTITY_EFFECT, EffectVariant.DICE_FLOOR, dicePos, Vector(0, 0), nil, badSub)
+            player.Position = dicePos
+            local p = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(420, 280), { seed = 61000 + badSub })
+            p:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+            assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, p) == 0,
+                "DICE_FLOOR SubType=" .. tostring(badSub) .. " must NOT trigger Genesis Die")
+            eff:Remove()
+        end
+
+        -- 4-pip (SubType=3): out of range (>75) rejected, within range (<=75) accepted
+        T.ClearRoomEntities()
+        roomIdx = roomIdx + 1
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        local eff4 = Game():Spawn(EntityType.ENTITY_EFFECT, EffectVariant.DICE_FLOOR, dicePos, Vector(0, 0), nil, 3)
+        player.Position = Vector(dicePos.X + 90, dicePos.Y)
+        local pFar = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(420, 280), { seed = 61100 })
+        pFar:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pFar) == 0, "Player >75 away from DICE_FLOOR must not trigger")
+
+        player.Position = Vector(dicePos.X + 60, dicePos.Y)
+        local p4 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(440, 280), { seed = 61101 })
+        p4:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, p4) == 1, "4-pip DICE_FLOOR (SubType=3) within 75 must trigger")
+        eff4:Remove()
+
+        -- 6-pip (SubType=5): accepted within 75
+        T.ClearRoomEntities()
+        roomIdx = roomIdx + 1
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        local eff6 = Game():Spawn(EntityType.ENTITY_EFFECT, EffectVariant.DICE_FLOOR, dicePos, Vector(0, 0), nil, 5)
+        player.Position = Vector(dicePos.X + 70, dicePos.Y)
+        local p6 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(440, 280), { seed = 61102 })
+        p6:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, p6) == 1, "6-pip DICE_FLOOR (SubType=5) within 75 must trigger")
+        eff6:Remove()
+
+        -- Spent 4-pip DICE_FLOOR ("Used") must be rejected
+        T.ClearRoomEntities()
+        roomIdx = roomIdx + 1
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        local effSpent = Game():Spawn(EntityType.ENTITY_EFFECT, EffectVariant.DICE_FLOOR, dicePos, Vector(0, 0), nil, 3)
+        effSpent:GetSprite():Play("Used", true)
+        player.Position = dicePos
+        local pSpent = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(440, 280), { seed = 61103 })
+        pSpent:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pSpent) == 0, "Spent DICE_FLOOR must be rejected")
+
+        level.GetCurrentRoomDesc = origDesc
     end,
 }
