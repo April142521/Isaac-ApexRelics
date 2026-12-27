@@ -8,6 +8,9 @@ local Q5Vfx = {}
 
 local AURA_ANM2 = "gfx/effects/apex_q5_aura.anm2"
 local ALTAR_ANM2 = "gfx/effects/apex_altar_base.anm2"
+local AURA_IDLE_FRAME_COUNT = 12
+local AURA_PARTICLE_FRAME_COUNT = 12
+local ALTAR_IDLE_FRAME_COUNT = 16
 local AWAKEN_BOOK = "ApexRelicAwaken"
 local AWAKEN_SFX = "ApexRelicAwakenSfx"
 
@@ -126,7 +129,7 @@ local function renderStarlightParticles(screenPos, seed, frame)
                 star.Color = Color(0.82, 0.58, 1, alpha)
             end
         end
-        star:SetFrame("Particle", (math.floor(frame / 3) + i) % 4)
+        star:SetFrame("Particle", (frame + (i - 1) * 3) % AURA_PARTICLE_FRAME_COUNT)
         star:Render(Vector(screenPos.X + ox, screenPos.Y + oy))
     end
 end
@@ -172,7 +175,7 @@ local function onPostPickupRender(_, pickup, renderOffset)
     if data and data.ApexIsAltar == true and data.ApexAltarPaid ~= true then
         local altar = ensureAltarSprite()
         if altar then
-            altar:SetFrame("Idle", math.floor(frame / 4) % 4)
+            altar:SetFrame("Idle", frame % ALTAR_IDLE_FRAME_COUNT)
             altar:Render(Vector(screenPos.X, screenPos.Y + 4))
         end
     end
@@ -184,7 +187,7 @@ local function onPostPickupRender(_, pickup, renderOffset)
         if aura.Scale ~= nil then
             aura.Scale = Vector(pulse, pulse)
         end
-        aura:SetFrame("Idle", math.floor(frame / 3) % 4)
+        aura:SetFrame("Idle", frame % AURA_IDLE_FRAME_COUNT)
         aura:Render(Vector(screenPos.X, screenPos.Y - 18))
     end
 

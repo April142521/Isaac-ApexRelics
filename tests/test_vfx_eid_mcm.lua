@@ -190,6 +190,58 @@ return {
         assert(#createdSprites == countAfterFirst, "Expected Sprite instances to be reused across frames, never reallocated")
     end,
 
+    test_q5_vfx_set_frame_indexes_full_anm2_timeline = function()
+        local mod, _, Registry = setupBase()
+        local Q5Vfx = loadFresh("scripts.core.q5_vfx")
+        Q5Vfx.Init(mod)
+
+        local genesis = Registry.GetByKey("isaac")
+        local q5Pedestal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, genesis.itemId, Vector(240, 220))
+        q5Pedestal:GetData().ApexIsQ5 = true
+        q5Pedestal:GetData().ApexIsAltar = true
+
+        local recorded = {}
+        local origSprite = _G.Sprite
+        _G.Sprite = setmetatable({}, {
+            __call = function()
+                local s = origSprite()
+                local origSetFrame = s.SetFrame
+                function s:SetFrame(animOrFrame, maybeFrame)
+                    origSetFrame(self, animOrFrame, maybeFrame)
+                    local key = self:GetFilename() .. ":" .. tostring(animOrFrame)
+                    recorded[key] = recorded[key] or {}
+                    table.insert(recorded[key], maybeFrame)
+                end
+                return s
+            end,
+        })
+
+        for step = 0, 15 do
+            if step > 0 then
+                T.AdvanceFrames(1)
+            end
+            T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal)
+        end
+
+        local function assertWindows(key, frameCount, bucketSize)
+            local frames = recorded[key]
+            assert(frames ~= nil and #frames > 0, "Expected SetFrame calls for " .. key)
+            local buckets = {}
+            for _, f in ipairs(frames) do
+                assert(type(f) == "number" and f >= 0 and f < frameCount, "Out-of-range timeline frame " .. tostring(f) .. " for " .. key)
+                buckets[math.floor(f / bucketSize)] = true
+            end
+            local expectedBuckets = math.floor(frameCount / bucketSize)
+            for b = 0, expectedBuckets - 1 do
+                assert(buckets[b] == true, "Missing timeline window " .. tostring(b * bucketSize) .. ".." .. tostring((b + 1) * bucketSize - 1) .. " for " .. key)
+            end
+        end
+
+        assertWindows("gfx/effects/apex_altar_base.anm2:Idle", 16, 4)
+        assertWindows("gfx/effects/apex_q5_aura.anm2:Idle", 12, 3)
+        assertWindows("gfx/effects/apex_q5_aura.anm2:Particle", 12, 3)
+    end,
+
     test_eid_noop_when_missing = function()
         local mod = setupBase()
         local EIDIntegration = loadFresh("scripts.core.eid_integration")
