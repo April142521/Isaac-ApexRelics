@@ -1451,6 +1451,7 @@ end
 
 function MockIsaac.CreatePlayer(playerType, opts)
     opts = opts or {}
+    local controllerIndex = opts.controllerIndex or #state.players
     local dropRng = _G.RNG()
     dropRng:SetSeed(opts.seed or MockIsaac._allocSeed(), 35)
     local player = setmetatable({
@@ -1459,7 +1460,8 @@ function MockIsaac.CreatePlayer(playerType, opts)
         SubType = 0,
         _playerType = playerType or PlayerType.PLAYER_ISAAC,
         _name = opts.name or "Isaac",
-        _controllerIndex = opts.controllerIndex or #state.players,
+        _controllerIndex = controllerIndex,
+        ControllerIndex = controllerIndex,
         _data = {},
         _collectibles = {},
         _collectibleHistory = {},
