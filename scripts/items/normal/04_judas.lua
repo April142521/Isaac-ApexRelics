@@ -626,7 +626,65 @@ local function onPostNpcDeath(_, npc)
     end
 end
 
-local function onGetShopItemPrice(_, variant, _subType, _shopItemId, price)
+local function snapshotDealPedestalFromPriceQuery(variant, subType, shopItemId, price, holder)
+    if Isaac == nil or type(Isaac.GetRoomEntities) ~= "function" then
+        return false
+    end
+    local okList, list = pcall(Isaac.GetRoomEntities)
+    if not okList or type(list) ~= "table" then
+        return false
+    end
+    local hasShopItemId = (type(shopItemId) == "number" and shopItemId >= 0)
+    local origPrices = getOrigPricesMap(holder)
+
+    local function matchesEntity(ent, requireShopId)
+        if not isEntityAlive(ent) then
+            return false
+        end
+        if ent.Variant ~= variant or ent.SubType ~= subType or ent.SubType == 0 then
+            return false
+        end
+        if PickupPrice ~= nil and ent.Price == PickupPrice.PRICE_FREE then
+            return false
+        end
+        if requireShopId and ent.ShopItemId ~= shopItemId then
+            return false
+        end
+        return true
+    end
+
+    local function tryMatchPass(requireShopId, preferUnsnapshotted)
+        for i = 1, #list do
+            local ent = list[i]
+            if matchesEntity(ent, requireShopId) then
+                local seedKey = getPickupSeedKey(ent)
+                local existing = origPrices[seedKey]
+                if preferUnsnapshotted then
+                    if existing == nil and (ent.Price == price or ent.Price == 0) then
+                        origPrices[seedKey] = price
+                        return true
+                    end
+                else
+                    if existing == price then
+                        return true
+                    end
+                end
+            end
+        end
+        return false
+    end
+
+    if hasShopItemId then
+        if tryMatchPass(true, true) or tryMatchPass(true, false) then
+            return true
+        end
+        return false
+    end
+
+    return tryMatchPass(false, true) or tryMatchPass(false, false)
+end
+
+local function onGetShopItemPrice(_, variant, subType, shopItemId, price)
     if PickupVariant == nil or variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return nil
     end
@@ -641,10 +699,27 @@ local function onGetShopItemPrice(_, variant, _subType, _shopItemId, price)
     if holder == nil then
         return nil
     end
+    -- Never rewrite price before origPrices[seedKey] holds the true negative heart price;
+    -- if no matching live pedestal exists yet, return nil so vanilla sets it for MC_POST_PICKUP_INIT.
+    if not snapshotDealPedestalFromPriceQuery(variant, subType, shopItemId, price, holder) then
+        return nil
+    end
     if getPlayerCoins(holder) >= coinPrice then
         return coinPrice
     end
     return nil
+end
+
+local function onPostPickupInit(_, pickup)
+    local room = getRoom()
+    if not isDealRoom(room) then
+        return
+    end
+    local holder = findPrimaryHolder()
+    if holder == nil then
+        return
+    end
+    syncDealPedestal(pickup, holder, room)
 end
 
 local function onPostPickupUpdate(_, pickup)
@@ -759,6 +834,7 @@ local function unregisterCallbacks(mod)
     mod:RemoveCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)
     mod:RemoveCallback(ModCallbacks.MC_POST_NPC_RENDER, onPostNpcRender)
     mod:RemoveCallback(ModCallbacks.MC_POST_NPC_DEATH, onPostNpcDeath)
+    mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit)
     mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, onPostPickupUpdate)
     mod:RemoveCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
@@ -799,6 +875,9 @@ function ThirtyPieces.Init(mod, ctx)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_NPC_RENDER, onPostNpcRender)
     modRef:AddCallback(ModCallbacks.MC_POST_NPC_DEATH, onPostNpcDeath)
+    if PickupVariant ~= nil and PickupVariant.PICKUP_COLLECTIBLE ~= nil then
+        modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit, PickupVariant.PICKUP_COLLECTIBLE)
+    end
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, onPostPickupUpdate)
     modRef:AddCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)

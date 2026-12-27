@@ -436,6 +436,73 @@ return {
         assert((freshData.permRegicideDmg or 0) == 0, "Fresh run must reset permRegicideDmg")
     end,
 
+    test_get_shop_item_price_preempting_new_room_still_snapshots_and_reverts = function()
+        local env = setupEnv({ coins = 35 })
+        local p = env.player
+        local room = Game():GetRoom()
+        room:SetType(RoomType.ROOM_DEVIL)
+
+        -- Case A: No matching live pedestal yet -> must return nil so vanilla sets true heart price first
+        local unspawnedRes = T.FireCallback(
+            ModCallbacks.MC_GET_SHOP_ITEM_PRICE,
+            PickupVariant.PICKUP_COLLECTIBLE,
+            PickupVariant.PICKUP_COLLECTIBLE,
+            CollectibleType.COLLECTIBLE_SAD_ONION,
+            -1,
+            PickupPrice.PRICE_ONE_SOUL_HEART
+        )
+        assert(unspawnedRes == nil, "Must return nil when no matching live pedestal exists yet to snapshot")
+
+        -- Spawning pedestal at true heart price then firing MC_POST_PICKUP_INIT snapshots -7 and converts to 15
+        local initPed = T.SpawnPickup(
+            PickupVariant.PICKUP_COLLECTIBLE,
+            CollectibleType.COLLECTIBLE_SAD_ONION,
+            Vector(220, 240),
+            { price = PickupPrice.PRICE_ONE_SOUL_HEART, seed = 50001 }
+        )
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, initPed.Variant, initPed)
+        assert(initPed.Price == 15, "MC_POST_PICKUP_INIT must convert affordable PRICE_ONE_SOUL_HEART to 15")
+        p:AddCoins(-30) -- 35 -> 5
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, initPed.Variant, initPed)
+        assert(initPed.Price == PickupPrice.PRICE_ONE_SOUL_HEART,
+            "MC_POST_PICKUP_INIT snapshot must restore PRICE_ONE_SOUL_HEART when coins drop, got " .. tostring(initPed.Price))
+
+        -- Case B: Live pedestals where MC_GET_SHOP_ITEM_PRICE mutates pickup.Price BEFORE MC_POST_NEW_ROOM / UPDATE
+        T.ClearRoomEntities()
+        p:AddCoins(30) -- 5 -> 35
+        local d1 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BRIMSTONE, Vector(260, 240), { price = PickupPrice.PRICE_ONE_HEART, seed = 50011, shopItemId = 1 })
+        local d2 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SACRED_HEART, Vector(340, 240), { price = PickupPrice.PRICE_TWO_HEARTS, seed = 50012, shopItemId = 2 })
+        local d3 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_INNER_EYE, Vector(420, 240), { price = PickupPrice.PRICE_ONE_SOUL_HEART, seed = 50013, shopItemId = 3 })
+
+        for _, ped in ipairs({ d1, d2, d3 }) do
+            local rewritten = T.FireCallback(
+                ModCallbacks.MC_GET_SHOP_ITEM_PRICE,
+                ped.Variant,
+                ped.Variant,
+                ped.SubType,
+                ped.ShopItemId,
+                ped.Price
+            )
+            if rewritten ~= nil then
+                ped.Price = rewritten
+            end
+        end
+        assert(d1.Price == 15 and d2.Price == 30 and d3.Price == 15, "MC_GET_SHOP_ITEM_PRICE must rewrite affordable deals")
+
+        -- Buy d1 directly WITHOUT calling MC_POST_NEW_ROOM or MC_POST_PICKUP_UPDATE first
+        p:AddCoins(-15) -- 35 -> 20
+        T.TriggerShopPurchase(d1, p, 15)
+        assert(d2.Price == PickupPrice.PRICE_TWO_HEARTS,
+            "d2 must immediately revert to exact PRICE_TWO_HEARTS (-2) even when MC_GET_SHOP_ITEM_PRICE ran first, got " .. tostring(d2.Price))
+        assert(d3.Price == 15, "d3 must remain 15 coins while holder has 20 coins")
+
+        -- Buy d2 (drop 20 -> 5): d3 must revert to exact PRICE_ONE_SOUL_HEART (-7), not -1
+        p:AddCoins(-15) -- 20 -> 5
+        T.TriggerShopPurchase(d2, p, PickupPrice.PRICE_TWO_HEARTS)
+        assert(d3.Price == PickupPrice.PRICE_ONE_SOUL_HEART,
+            "d3 must immediately revert to exact PRICE_ONE_SOUL_HEART (-7), got " .. tostring(d3.Price))
+    end,
+
     test_non_holder_unaffected = function()
         local env = setupEnv({ damage = 3.5, coins = 50 }, true, PlayerType.PLAYER_JUDAS) -- skipRelic
         local p = env.player
