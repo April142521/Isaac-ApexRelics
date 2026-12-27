@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<giantbooks gfxroot="gfx/ui/giantbook/">
-    <giantbook name="ApexRelicAwaken" gfx="apex_awaken.anm2" />
-</giantbooks>
+<giantbook anm2root="gfx/ui/giantbook/">
+    <entry name="ApexRelicAwaken" anm2="apex_awaken.anm2" anim="Appear" gfx="apex_awaken.png" />
+</giantbook>

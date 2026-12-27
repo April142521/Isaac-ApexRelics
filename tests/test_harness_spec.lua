@@ -64,11 +64,17 @@ return {
         assert(Isaac.GetSoundIdByName("ApexRelicAwakenSfx") > 0)
         assert(Isaac.GetSoundIdByName("ApexAltarPaySfx") > 0)
 
+        assert(ItemConfig.TAG_QUEST == (1 << 15), "ItemConfig.TAG_QUEST must equal 1 << 15")
         local seen = {}
+        local itemConfig = Isaac.GetItemConfig()
         for _, name in ipairs(ALL_ITEM_NAMES) do
             local id = Isaac.GetItemIdByName(name)
             assert(type(id) == "number" and id > 0, "Missing item ID for: " .. name)
             assert(not seen[id], "Duplicate item ID " .. tostring(id) .. " for: " .. name)
+            local cfg = itemConfig:GetCollectible(id)
+            assert(cfg ~= nil, "Missing ItemConfig entry for: " .. name)
+            assert((cfg.Tags & ItemConfig.TAG_QUEST) ~= 0, "Missing TAG_QUEST bit for: " .. name)
+            assert(cfg:HasTags(ItemConfig.TAG_QUEST), "HasTags(TAG_QUEST) failed for: " .. name)
             seen[id] = name
         end
     end,
@@ -144,5 +150,29 @@ return {
         spr:Play("Idle", true)
         ItemOverlay.Show(Isaac.GetGiantBookIdByName("ApexRelicAwaken"))
         assert(#ItemOverlay._shown == 1)
+
+        -- EvaluateItems: no-op when _pendingCache == 0; dispatches per bit to all listeners otherwise.
+        local cacheEvents = {}
+        mod:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, function(_, p, flag)
+            table.insert(cacheEvents, { listener = "a", player = p, flag = flag })
+            return true -- non-nil must not suppress subsequent MC_EVALUATE_CACHE listeners
+        end)
+        mod:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, function(_, p, flag)
+            table.insert(cacheEvents, { listener = "b", player = p, flag = flag })
+        end, CacheFlag.CACHE_DAMAGE)
+        player:EvaluateItems()
+        assert(#cacheEvents == 0, "EvaluateItems with _pendingCache == 0 must not fire MC_EVALUATE_CACHE")
+
+        player:AddCacheFlags(CacheFlag.CACHE_DAMAGE | CacheFlag.CACHE_SPEED)
+        player:EvaluateItems()
+        assert(player._pendingCache == 0, "EvaluateItems must clear _pendingCache")
+        assert(#cacheEvents == 3, "Expected 3 cache events (a:DMG, b:DMG, a:SPD), got " .. tostring(#cacheEvents))
+        assert(cacheEvents[1].listener == "a" and cacheEvents[1].flag == CacheFlag.CACHE_DAMAGE)
+        assert(cacheEvents[2].listener == "b" and cacheEvents[2].flag == CacheFlag.CACHE_DAMAGE)
+        assert(cacheEvents[3].listener == "a" and cacheEvents[3].flag == CacheFlag.CACHE_SPEED)
+
+        -- Calling EvaluateItems again with cleared _pendingCache must be a no-op.
+        player:EvaluateItems()
+        assert(#cacheEvents == 3)
     end,
 }

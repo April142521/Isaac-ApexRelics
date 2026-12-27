@@ -60,7 +60,7 @@ local function parseItemsXml(startId)
             for t in (attrs.tags or ""):gmatch("%S+") do
                 tagSet[t] = true
                 if t == "quest" then
-                    tagMask = tagMask | (1 << 10)
+                    tagMask = tagMask | (1 << 15)
                 end
             end
             local cfg = {
@@ -95,7 +95,7 @@ local function parseGiantBookXml(startId)
         return byName
     end
     local nextId = startId
-    for attrText in content:gmatch("<giantbook%s+(.-)/?>") do
+    for attrText in content:gmatch("<entry%s+(.-)/?>") do
         local attrs = parseAttrs(attrText)
         if attrs.name and attrs.name ~= "" then
             byName[attrs.name] = nextId
@@ -867,7 +867,7 @@ local function installEnums(profile)
     }
 
     _G.ItemConfig = {
-        TAG_QUEST = 1 << 10,
+        TAG_QUEST = 1 << 15,
     }
 
     _G.ItemType = {
@@ -1058,9 +1058,17 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:AddKeys(n) self._keys = math.max(0, self._keys + n) end
     function EntityPlayerMT:AddCacheFlags(flags) self._pendingCache = (self._pendingCache or 0) | flags end
     function EntityPlayerMT:EvaluateItems()
-        local flags = self._pendingCache or CacheFlag.CACHE_ALL
+        local flags = self._pendingCache or 0
         self._pendingCache = 0
-        MockIsaac.FireCallback(ModCallbacks.MC_EVALUATE_CACHE, nil, self, flags)
+        if flags == 0 then
+            return
+        end
+        for i = 0, 30 do
+            local bit = 1 << i
+            if (flags & bit) ~= 0 then
+                MockIsaac.FireCallback(ModCallbacks.MC_EVALUATE_CACHE, bit, self, bit)
+            end
+        end
     end
     function EntityPlayerMT:CanPickRedHearts() return self._hearts < self._maxHearts end
     function EntityPlayerMT:GetActiveItem(slot) return self._activeItems[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
@@ -1585,10 +1593,11 @@ function MockIsaac.FireCallback(callbackId, param, ...)
     if not list then
         return nil
     end
+    local invokeAll = (callbackId == ModCallbacks.MC_EVALUATE_CACHE)
     for _, entry in ipairs(list) do
         if entry.param == nil or param == nil or entry.param == param then
             local res = entry.fn(entry.mod, ...)
-            if res ~= nil then
+            if not invokeAll and res ~= nil then
                 return res
             end
         end

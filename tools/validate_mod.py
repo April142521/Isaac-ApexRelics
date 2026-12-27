@@ -19,7 +19,6 @@ REQUIRED_EFFECT_PAIRS = [
     ("resources/gfx/effects/apex_q5_aura.png", "resources/gfx/effects/apex_q5_aura.anm2", None),
     ("resources/gfx/effects/apex_altar_base.png", "resources/gfx/effects/apex_altar_base.anm2", None),
     ("resources/gfx/ui/apex_q5_badge.png", "resources/gfx/ui/apex_q5_badge.anm2", (16, 16)),
-    ("resources/gfx/ui/giantbook/apex_awaken.png", "resources/gfx/ui/giantbook/apex_awaken.anm2", None),
 ]
 
 REQUIRED_WAVS = [
@@ -161,20 +160,33 @@ def validate(skip_assets: bool) -> list[str]:
 
     # 5. content/giantbook.xml
     gb_root = read_xml(MOD_ROOT / "content/giantbook.xml", errors)
+    gb_assets: list[tuple[str, str]] = []
     if gb_root is not None:
-        if gb_root.tag != "giantbooks":
-            errors.append(f"content/giantbook.xml root must be <giantbooks>, got <{gb_root.tag}>")
-        if gb_root.attrib.get("gfxroot") != "gfx/ui/giantbook/":
-            errors.append("content/giantbook.xml must declare gfxroot=\"gfx/ui/giantbook/\"")
-        books = gb_root.findall("giantbook")
-        awaken = [b for b in books if b.attrib.get("name") == "ApexRelicAwaken"]
+        if gb_root.tag != "giantbook":
+            errors.append(f"content/giantbook.xml root must be <giantbook>, got <{gb_root.tag}>")
+        anm2root = gb_root.attrib.get("anm2root", "")
+        if anm2root != "gfx/ui/giantbook/":
+            errors.append("content/giantbook.xml must declare anm2root=\"gfx/ui/giantbook/\"")
+        entries = gb_root.findall("entry")
+        awaken = [e for e in entries if e.attrib.get("name") == "ApexRelicAwaken"]
         if len(awaken) != 1:
-            errors.append("content/giantbook.xml must contain exactly one giantbook named 'ApexRelicAwaken'")
+            errors.append("content/giantbook.xml must contain exactly one <entry> named 'ApexRelicAwaken'")
         else:
-            if "id" in awaken[0].attrib:
-                errors.append("giantbook 'ApexRelicAwaken' must omit manual id attribute")
-            if awaken[0].attrib.get("gfx") != "apex_awaken.anm2":
-                errors.append("giantbook 'ApexRelicAwaken' must set gfx=\"apex_awaken.anm2\"")
+            entry = awaken[0]
+            if "id" in entry.attrib:
+                errors.append("giantbook entry 'ApexRelicAwaken' must omit manual id attribute")
+            anm2 = entry.attrib.get("anm2", "").strip()
+            anim = entry.attrib.get("anim", "").strip()
+            gfx = entry.attrib.get("gfx", "").strip()
+            if anm2 != "apex_awaken.anm2":
+                errors.append(f"giantbook entry 'ApexRelicAwaken' must set anm2=\"apex_awaken.anm2\", got '{anm2}'")
+            if anim != "Appear":
+                errors.append(f"giantbook entry 'ApexRelicAwaken' must set anim=\"Appear\", got '{anim}'")
+            if gfx != "apex_awaken.png":
+                errors.append(f"giantbook entry 'ApexRelicAwaken' must set gfx=\"apex_awaken.png\", got '{gfx}'")
+            if anm2root and anm2 and gfx:
+                base = f"resources/{anm2root.rstrip('/')}"
+                gb_assets.append((f"{base}/{gfx}", f"{base}/{anm2}"))
 
     # 6. content/sounds.xml
     snd_root = read_xml(MOD_ROOT / "content/sounds.xml", errors)
@@ -203,6 +215,9 @@ def validate(skip_assets: bool) -> list[str]:
             check_png(f"resources/gfx/items/collectibles/{gfx}", (32, 32), errors)
         for png_rel, anm2_rel, expected_size in REQUIRED_EFFECT_PAIRS:
             check_png(png_rel, expected_size, errors)
+            read_xml(MOD_ROOT / anm2_rel, errors)
+        for png_rel, anm2_rel in gb_assets:
+            check_png(png_rel, None, errors)
             read_xml(MOD_ROOT / anm2_rel, errors)
         for wav_rel in REQUIRED_WAVS:
             check_wav(wav_rel, errors)
