@@ -926,6 +926,46 @@ local function installEnums(profile)
         SLOT_POCKET = 2,
         SLOT_POCKET2 = 3,
     }
+
+    _G.GridEntityType = {
+        GRID_NULL = 0,
+        GRID_DECORATION = 1,
+        GRID_ROCK = 2,
+        GRID_ROCKB = 3,
+        GRID_ROCKT = 4,
+        GRID_ROCK_BOMB = 5,
+        GRID_ROCK_ALT = 6,
+        GRID_PIT = 7,
+        GRID_SPIKES = 8,
+        GRID_SPIKES_ONOFF = 9,
+        GRID_SPIDERWEB = 10,
+        GRID_LOCK = 11,
+        GRID_TNT = 12,
+        GRID_FIREPLACE = 13,
+        GRID_POOP = 14,
+        GRID_WALL = 15,
+        GRID_DOOR = 16,
+        GRID_TRAPDOOR = 17,
+        GRID_STAIRS = 18,
+        GRID_GRAVITY = 19,
+        GRID_PRESSURE_PLATE = 20,
+        GRID_STATUE = 21,
+        GRID_ROCK_SS = 22,
+        GRID_TELEPORTER = 23,
+        GRID_PILLAR = 24,
+        GRID_ROCK_SPIKED = 25,
+        GRID_ROCK_ALT2 = 26,
+        GRID_ROCK_GOLD = 27,
+    }
+
+    _G.GridCollisionClass = {
+        COLLISION_NONE = 0,
+        COLLISION_PIT = 1,
+        COLLISION_OBJECT = 2,
+        COLLISION_SOLID = 3,
+        COLLISION_WALL = 4,
+        COLLISION_WALL_EXCEPT_PLAYER = 5,
+    }
 end
 
 local state = {}
@@ -976,6 +1016,7 @@ function MockIsaac.Reset(profile)
         stageType = StageType.STAGETYPE_ORIGINAL,
         curses = 0,
         doors = {},
+        gridEntities = {},
         dimension = 0,
         greedMode = false,
         difficulty = 0,
@@ -1373,7 +1414,23 @@ function MockIsaac.Reset(profile)
             local row = math.floor(idx / w)
             return VectorCtor(40 + col * 40, 120 + row * 40)
         end,
-        GetGridEntity = function() return nil end,
+        GetGridIndex = function(_, pos)
+            if not pos then
+                return -1
+            end
+            local col = math.floor((pos.X - 40) / 40 + 0.5)
+            local row = math.floor((pos.Y - 120) / 40 + 0.5)
+            return row * 15 + col
+        end,
+        GetGridEntity = function(_, idx)
+            return state.gridEntities[idx]
+        end,
+        GetGridEntityFromPos = function(self, pos)
+            if not pos then
+                return nil
+            end
+            return state.gridEntities[self:GetGridIndex(pos)]
+        end,
         SpawnGridEntity = function() return true end,
         GetEntities = function() return state.entities end,
     }
@@ -1618,6 +1675,50 @@ function MockIsaac.SetDoor(slot, pos)
     end
 end
 
+function MockIsaac.SetGridEntity(idxOrPos, gridType, opts)
+    opts = opts or {}
+    local room = Game():GetRoom()
+    local idx = (type(idxOrPos) == "number") and idxOrPos or room:GetGridIndex(idxOrPos)
+    if gridType == nil then
+        state.gridEntities[idx] = nil
+        return nil
+    end
+    local defaultCollision = GridCollisionClass.COLLISION_SOLID
+    if gridType == GridEntityType.GRID_PIT then
+        defaultCollision = GridCollisionClass.COLLISION_PIT
+    elseif gridType == GridEntityType.GRID_WALL then
+        defaultCollision = GridCollisionClass.COLLISION_WALL
+    elseif gridType == GridEntityType.GRID_NULL or gridType == GridEntityType.GRID_DECORATION then
+        defaultCollision = GridCollisionClass.COLLISION_NONE
+    end
+    local isRockType = gridType == GridEntityType.GRID_ROCK
+        or gridType == GridEntityType.GRID_ROCKB
+        or gridType == GridEntityType.GRID_ROCKT
+        or gridType == GridEntityType.GRID_ROCK_BOMB
+        or gridType == GridEntityType.GRID_ROCK_ALT
+        or gridType == GridEntityType.GRID_ROCK_SS
+        or gridType == GridEntityType.GRID_ROCK_SPIKED
+        or gridType == GridEntityType.GRID_ROCK_ALT2
+        or gridType == GridEntityType.GRID_ROCK_GOLD
+    local grid = {
+        Desc = { Type = gridType },
+        State = opts.state or 0,
+        CollisionClass = opts.collisionClass ~= nil and opts.collisionClass or defaultCollision,
+        Position = room:GetGridPosition(idx),
+        GetType = function(self) return self.Desc.Type end,
+        GetGridIndex = function() return idx end,
+        GetSaveState = function(self) return { State = self.State } end,
+        ToRock = function(self)
+            if isRockType then
+                return self
+            end
+            return nil
+        end,
+    }
+    state.gridEntities[idx] = grid
+    return grid
+end
+
 function MockIsaac.SetPoolItems(poolType, items)
     state.poolItems[poolType] = items
 end
@@ -1673,11 +1774,40 @@ function MockIsaac.CreatePlayer(playerType, opts)
         _activeItems = opts.activeItems or {},
         _activeCharges = opts.activeCharges or {},
         _cards = opts.cards or {},
-        _effects = {
-            GetCollectibleEffectNum = function() return 0 end,
-            HasCollectibleEffect = function() return false end,
-            AddCollectibleEffect = function() end,
-        },
+        _effects = (function()
+            local effectCounts = {}
+            if opts.holyMantle and opts.holyMantle > 0 then
+                effectCounts[CollectibleType.COLLECTIBLE_HOLY_MANTLE] = opts.holyMantle
+            end
+            return {
+                _collectibleEffects = effectCounts,
+                GetCollectibleEffectNum = function(self, id)
+                    return self._collectibleEffects[id] or 0
+                end,
+                HasCollectibleEffect = function(self, id)
+                    return (self._collectibleEffects[id] or 0) > 0
+                end,
+                AddCollectibleEffect = function(self, id, _addCostume, count)
+                    local addCount = (count == nil) and 1 or math.max(0, count)
+                    if addCount > 0 then
+                        self._collectibleEffects[id] = (self._collectibleEffects[id] or 0) + addCount
+                    end
+                end,
+                RemoveCollectibleEffect = function(self, id, count)
+                    local current = self._collectibleEffects[id] or 0
+                    if current <= 0 then
+                        return
+                    end
+                    local rem = (count == nil) and 1 or math.max(0, count)
+                    local nextVal = current - rem
+                    if nextVal <= 0 then
+                        self._collectibleEffects[id] = nil
+                    else
+                        self._collectibleEffects[id] = nextVal
+                    end
+                end,
+            }
+        end)(),
         _invulnFrames = 0,
         _dead = false,
         _otherTwin = nil,

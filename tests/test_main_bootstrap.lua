@@ -12,6 +12,7 @@ local CORE_MODULES = {
     "scripts.core.mcm_config",
     "scripts.items.normal.01_isaac",
     "scripts.items.normal.02_magdalene",
+    "scripts.items.normal.11_lost",
 }
 
 local function clearModules()
@@ -364,10 +365,10 @@ return {
         assert(ApexRelics.RegisterRelicModule("not-a-table") == false)
         assert(ApexRelics.RegisterRelicModule({}) == false)
         assert(ApexRelics.RegisterRelicModule({ Key = "", Init = function() end }) == false)
-        assert(ApexRelics.RegisterRelicModule({ Key = "lost" }) == false)
+        assert(ApexRelics.RegisterRelicModule({ Key = "dummy_invalid_module" }) == false)
 
         local okFail, failRet = pcall(ApexRelics.RegisterRelicModule, {
-            Key = "lost",
+            Key = "dummy_invalid_module",
             Init = function()
                 error("boom")
             end,
@@ -376,7 +377,7 @@ return {
 
         local retryCalls = 0
         local okRetry = ApexRelics.RegisterRelicModule({
-            Key = "lost",
+            Key = "dummy_invalid_module",
             Init = function()
                 retryCalls = retryCalls + 1
             end,

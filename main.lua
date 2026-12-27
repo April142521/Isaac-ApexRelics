@@ -7,6 +7,7 @@ local ALTAR_PAY_SFX = "ApexAltarPaySfx"
 local ITEM_MODULES = {
     "scripts.items.normal.01_isaac",
     "scripts.items.normal.02_magdalene",
+    "scripts.items.normal.11_lost",
 }
 
 local MISSING_REPENTOGON_LINES = {
