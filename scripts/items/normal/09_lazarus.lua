@@ -52,6 +52,7 @@ local lastSnapshots = {}
 local lastPlayerTypes = {}
 local lastReviveFrame = {}
 local lastSyncedBonusSig = {}
+local awaitingLazarus2Swap = {}
 local fallbackRelicData = {}
 local inDeathRing = false
 
@@ -159,6 +160,10 @@ local function hasShroud(player, allowDead)
         return false, nil
     end
     return getUtils().HasRelic(player, ShroudOfRebirth.Key, RegistryRef)
+end
+
+local function getEntityKey(player)
+    return getUtils().GetEntityKey(player)
 end
 
 local function getSlotKey(player)
@@ -379,23 +384,28 @@ local function absorbHighestStat(player, snapshot)
     local data = getOrInitRelicData(player)
     local stat = ShroudOfRebirth.PickHighestStat(snapshot)
     data.rebirthBonuses[stat] = (data.rebirthBonuses[stat] or 0) + 1
-    lastSyncedBonusSig[getSlotKey(player)] = getBonusSignature(data.rebirthBonuses)
+    lastSyncedBonusSig[getEntityKey(player)] = getBonusSignature(data.rebirthBonuses)
     refreshAllCaches(player)
     return stat
 end
 
-local function handleRevival(player)
-    local slotKey = getSlotKey(player)
+local function handleRevival(player, fromCallback)
+    local entKey = getEntityKey(player)
     local now = getFrameCount()
-    if lastReviveFrame[slotKey] == now then
+    if lastReviveFrame[entKey] == now then
         return false
     end
-    lastReviveFrame[slotKey] = now
+    lastReviveFrame[entKey] = now
 
-    local preSnapshot = lastSnapshots[slotKey] or captureSnapshot(player)
+    local preSnapshot = lastSnapshots[entKey] or captureSnapshot(player)
     local currentType = getPlayerType(player)
+    if fromCallback == true and PlayerType ~= nil and currentType == PlayerType.PLAYER_LAZARUS then
+        awaitingLazarus2Swap[entKey] = true
+    elseif PlayerType ~= nil and currentType == PlayerType.PLAYER_LAZARUS2 then
+        awaitingLazarus2Swap[entKey] = nil
+    end
     if currentType ~= nil then
-        lastPlayerTypes[slotKey] = currentType
+        lastPlayerTypes[entKey] = currentType
     end
 
     -- Restore 1 sacrificed red heart container (strictly capped to +2 MaxHearts / +2 Hearts).
@@ -411,7 +421,7 @@ local function handleRevival(player)
 
     purifyingDeathRing(player)
     absorbHighestStat(player, preSnapshot)
-    lastSnapshots[slotKey] = captureSnapshot(player)
+    lastSnapshots[entKey] = captureSnapshot(player)
     return true
 end
 
@@ -460,6 +470,7 @@ local function onPostGameStarted(_, isContinued)
     lastSyncedBonusSig = {}
     lastSnapshots = {}
     lastPlayerTypes = {}
+    awaitingLazarus2Swap = {}
     if isContinued ~= true then
         fallbackRelicData = {}
     end
@@ -512,8 +523,8 @@ local function onPrePlayerTakeDmg(_, player, amount, damageFlags, _source, _coun
         return nil
     end
 
-    local slotKey = getSlotKey(player)
-    local snapshot = lastSnapshots[slotKey] or captureSnapshot(player)
+    local entKey = getEntityKey(player)
+    local snapshot = lastSnapshots[entKey] or captureSnapshot(player)
 
     data.shroudShieldReady = false
     if type(player.SetMinDamageCooldown) == "function" then
@@ -529,7 +540,7 @@ local function onPrePlayerTakeDmg(_, player, amount, damageFlags, _source, _coun
 
     purifyingDeathRing(player)
     absorbHighestStat(player, snapshot)
-    lastSnapshots[slotKey] = captureSnapshot(player)
+    lastSnapshots[entKey] = captureSnapshot(player)
     return false
 end
 
@@ -537,39 +548,50 @@ local function onPostPlayerRevive(_, player)
     if inDeathRing or not hasShroud(player, true) then
         return
     end
-    handleRevival(player)
+    handleRevival(player, true)
 end
 
 local function onPostPeffectUpdate(_, player)
-    local slotKey = getSlotKey(player)
-    if not hasShroud(player, false) then
-        lastSnapshots[slotKey] = nil
-        lastPlayerTypes[slotKey] = nil
-        lastSyncedBonusSig[slotKey] = nil
+    local entKey = getEntityKey(player)
+    if not hasShroud(player, true) then
+        lastSnapshots[entKey] = nil
+        lastPlayerTypes[entKey] = nil
+        lastSyncedBonusSig[entKey] = nil
+        awaitingLazarus2Swap[entKey] = nil
+        return
+    end
+    -- Preserve pre-death snapshot/type state while the dying animation plays before revive completes.
+    if not isPlayerAlive(player) then
         return
     end
 
     local data = getOrInitRelicData(player)
     local currentType = getPlayerType(player)
-    local prevType = lastPlayerTypes[slotKey]
+    local prevType = lastPlayerTypes[entKey]
 
     -- Fallback revival detection for PLAYER_LAZARUS -> PLAYER_LAZARUS2 if MC_POST_PLAYER_REVIVE was skipped.
     if PlayerType ~= nil
         and prevType == PlayerType.PLAYER_LAZARUS
         and currentType == PlayerType.PLAYER_LAZARUS2 then
-        handleRevival(player)
+        if awaitingLazarus2Swap[entKey] then
+            awaitingLazarus2Swap[entKey] = nil
+            lastPlayerTypes[entKey] = currentType
+            lastSnapshots[entKey] = captureSnapshot(player)
+        else
+            handleRevival(player, false)
+        end
     else
         -- Keep persisted rebirthBonuses synced after Save & Continue or Glowing Hourglass rollback.
         local currentSig = getBonusSignature(data.rebirthBonuses)
-        local prevSig = lastSyncedBonusSig[slotKey] or ZERO_BONUS_SIG
+        local prevSig = lastSyncedBonusSig[entKey] or ZERO_BONUS_SIG
         if currentSig ~= prevSig then
-            lastSyncedBonusSig[slotKey] = currentSig
+            lastSyncedBonusSig[entKey] = currentSig
             refreshAllCaches(player)
         end
         if currentType ~= nil then
-            lastPlayerTypes[slotKey] = currentType
+            lastPlayerTypes[entKey] = currentType
         end
-        lastSnapshots[slotKey] = captureSnapshot(player)
+        lastSnapshots[entKey] = captureSnapshot(player)
     end
 end
 
@@ -633,6 +655,7 @@ function ShroudOfRebirth.Init(mod, ctx)
     lastPlayerTypes = {}
     lastReviveFrame = {}
     lastSyncedBonusSig = {}
+    awaitingLazarus2Swap = {}
     fallbackRelicData = {}
     inDeathRing = false
 

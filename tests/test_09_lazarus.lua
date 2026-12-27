@@ -352,4 +352,107 @@ return {
         assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, p, 2, 0, nil, 0) == false)
         assert(boomFoe.HitPoints < 200, "inDeathRing must reset after pcall error so future Death Rings fire")
     end,
+
+    test_dying_animation_preserves_pre_death_snapshot_before_revive = function()
+        local env = setupEnv({ pos = { 200, 200 }, maxHearts = 6, hearts = 6, damage = 3.5, luck = 6.0 }, false)
+        local p = env.player
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+
+        -- Player enters dying animation (IsDead() == true) and peffect update ticks multiple frames before revive
+        p._dead = true
+        p:AddMaxHearts(-2)
+        p._hearts = 0
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+
+        -- Revive completes into PLAYER_LAZARUS2 with sacrificed container (-2 MaxHearts)
+        p._dead = false
+        p:ChangePlayerType(PlayerType.PLAYER_LAZARUS2)
+        p._hearts = 2
+        T.TriggerPlayerRevive(p)
+
+        assert(p:GetMaxHearts() == 6,
+            "Pre-death maxHearts snapshot must survive dying animation ticks (4 -> 6), got " .. tostring(p:GetMaxHearts()))
+        assert(p:GetHearts() == 4, "Restored container must grant +2 hearts (2 -> 4), got " .. tostring(p:GetHearts()))
+        local data = env.SaveManager.GetRelicData(p, "lazarus")
+        assert(data.rebirthBonuses.luck == 1, "Pre-death dominant stat (luck) must be absorbed once")
+    end,
+
+    test_cross_frame_revive_then_lazarus2_flip_does_not_double_fire = function()
+        local env = setupEnv({ pos = { 200, 200 }, maxHearts = 6, hearts = 6, damage = 3.5, luck = 6.0 }, false)
+        local p = env.player
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(280, 200), 200)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+
+        -- Frame F: MC_POST_PLAYER_REVIVE fires while GetPlayerType() still reports PLAYER_LAZARUS
+        p:AddMaxHearts(-2)
+        p._hearts = 2
+        T.TriggerPlayerRevive(p)
+
+        -- Frame F+1: PlayerType flip to PLAYER_LAZARUS2 becomes visible on MC_POST_PEFFECT_UPDATE
+        T.AdvanceFrames(1)
+        p:ChangePlayerType(PlayerType.PLAYER_LAZARUS2)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+
+        -- Frame F+2: steady update must remain silent
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+
+        assert(p:GetMaxHearts() == 6,
+            "Cross-frame revive + form flip must restore container strictly once (4 -> 6), got " .. tostring(p:GetMaxHearts()))
+        assert(approxEqual(foe.HitPoints, 200 - (3.5 * 3.5 + 25)),
+            "Cross-frame revive + form flip must trigger Death Ring strictly once, hp=" .. tostring(foe.HitPoints))
+        assert(countSound(SoundEffect.SOUND_SUPERHOLY) == 1,
+            "SOUND_SUPERHOLY must play strictly once across cross-frame revive + flip")
+        local data = env.SaveManager.GetRelicData(p, "lazarus")
+        assert(data.rebirthBonuses.luck == 1,
+            "Cross-frame revive + form flip must absorb stat strictly once, got " .. tostring(data.rebirthBonuses.luck))
+    end,
+
+    test_jacob_and_esau_twin_isolation_preserves_snapshot_and_avoids_cache_churn = function()
+        local env = setupEnv({ pos = { 200, 200 }, maxHearts = 6, hearts = 6, damage = 5.0, luck = 6.0 }, true)
+        local jacob = env.player
+        jacob:ChangePlayerType(PlayerType.PLAYER_JACOB)
+        local esau = T.CreatePlayer(PlayerType.PLAYER_ESAU, { controllerIndex = 0, position = Vector(240, 200), maxHearts = 4, hearts = 4, damage = 3.5 })
+        jacob._otherTwin = esau
+        esau._otherTwin = jacob
+
+        -- Only Jacob holds Shroud of Rebirth; both twins share SaveManager slotKey ("p0")
+        jacob:AddCollectible(env.relic.itemId, 0, true)
+        assert(env.SaveManager.GetPlayerSlotKey(jacob) == env.SaveManager.GetPlayerSlotKey(esau),
+            "Test setup requires Jacob and Esau to share SaveManager slotKey")
+
+        local data = env.SaveManager.GetRelicData(jacob, "lazarus")
+        data.rebirthBonuses.damage = 1
+
+        local cacheEvals = 0
+        env.mod:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, function(_, player, flag)
+            if player == jacob and flag == CacheFlag.CACHE_DAMAGE then
+                cacheEvals = cacheEvals + 1
+            end
+        end)
+
+        -- First tick syncs Jacob's CACHE_ALL once and records Jacob's pre-death snapshot
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, jacob)
+        assert(cacheEvals == 1, "Initial sync must evaluate Jacob CACHE_DAMAGE once, got " .. tostring(cacheEvals))
+
+        -- Esau's peffect update (non-holder sharing slotKey) must NOT wipe Jacob's state or churn CACHE_ALL
+        for _ = 1, 3 do
+            T.AdvanceFrames(1)
+            T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, esau)
+            T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, jacob)
+        end
+        assert(cacheEvals == 1, "Esau update must NOT trigger per-frame CACHE_ALL churn on Jacob, got " .. tostring(cacheEvals))
+
+        -- Verify Jacob's pre-death snapshot survived Esau's update by reviving Jacob with -2 MaxHearts
+        jacob:AddMaxHearts(-2)
+        jacob._hearts = 2
+        T.TriggerPlayerRevive(jacob)
+        assert(jacob:GetMaxHearts() == 6,
+            "Jacob's pre-death maxHearts snapshot must survive Esau's update (4 -> 6), got " .. tostring(jacob:GetMaxHearts()))
+        assert(data.rebirthBonuses.luck == 1,
+            "Jacob's pre-death dominant stat (luck=6.0) must survive Esau's update")
+    end,
 }
