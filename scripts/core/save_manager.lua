@@ -17,6 +17,7 @@ local modRef = nil
 local config = nil
 local runState = nil
 local hourglassSnapshots = {}
+local explicitHourglassSave = {}
 
 local function defaultConfig()
     return {
@@ -222,6 +223,7 @@ end
 local function onPostGameStarted(_, isContinued)
     ensureState()
     hourglassSnapshots = {}
+    explicitHourglassSave = {}
     if isContinued == true then
         local loadedConfig, loadedRun = readSavedState()
         config = loadedConfig
@@ -242,7 +244,7 @@ end
 
 local function onPostNewRoom(_)
     ensureState()
-    if hourglassSnapshots[0] == nil then
+    if not explicitHourglassSave[0] then
         hourglassSnapshots[0] = deepCopy(runState)
     end
 end
@@ -250,6 +252,7 @@ end
 local function onGlowingHourglassSave(_, slot)
     ensureState()
     local slotId = normalizeHourglassSlot(slot)
+    explicitHourglassSave[slotId] = true
     hourglassSnapshots[slotId] = deepCopy(runState)
 end
 
@@ -275,6 +278,7 @@ local function onUseRKey(_)
         end
     end
     hourglassSnapshots = {}
+    explicitHourglassSave = {}
 end
 
 local function unregisterCallbacks(mod)
@@ -305,6 +309,7 @@ function SaveManager.Init(mod)
     config = loadedConfig
     runState = defaultRunState()
     hourglassSnapshots = {}
+    explicitHourglassSave = {}
 
     if not modRef or type(modRef.AddCallback) ~= "function" then
         return

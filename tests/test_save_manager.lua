@@ -219,6 +219,39 @@ return {
         assert(SaveManager.HasAltarSpawned() == true)
     end,
 
+    ["MC_POST_NEW_ROOM fallback refreshes across rooms until explicit Hourglass save owns slot 0"] = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local SaveManager = setupSaveManager()
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot = SaveManager.GetPlayerSlotKey(p1)
+
+        -- Room 1 entry (fallback snapshot), then collect relic in Room 1
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        SaveManager.MarkRelicCollected(slot)
+
+        -- Room 2 entry refreshes fallback snapshot; mutate Room 2 then rewind
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        SaveManager.MarkAltarSpawned()
+        assert(SaveManager.HasRelicCollected(slot) == true)
+        assert(SaveManager.HasAltarSpawned() == true)
+
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_LOAD, nil, 0)
+        assert(SaveManager.HasAltarSpawned() == false, "Fallback rewind must roll back Room 2 altarSpawned")
+        assert(SaveManager.HasRelicCollected(slot) == true, "Fallback rewind must preserve Room 1 collected state")
+        assert(SaveManager.HasRelicSpawned(slot) == true, "Fallback rewind must preserve Room 1 spawned state")
+
+        -- Once explicit MC_POST_GLOWING_HOURGLASS_SAVE(0) runs, later MC_POST_NEW_ROOM must not clobber slot 0
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_SAVE, nil, 0)
+        SaveManager.MarkAltarSpawned()
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+
+        T.FireCallback(ModCallbacks.MC_POST_GLOWING_HOURGLASS_LOAD, nil, 0)
+        assert(SaveManager.HasAltarSpawned() == false, "Explicit Hourglass slot 0 must not be clobbered by MC_POST_NEW_ROOM")
+        assert(SaveManager.HasRelicCollected(slot) == true)
+    end,
+
     ["R Key resets spawned and altarSpawned for uncollected players while keeping collected players locked"] = function()
         T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
         local SaveManager, mod = setupSaveManager()
