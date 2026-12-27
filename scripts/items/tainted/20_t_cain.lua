@@ -16,6 +16,7 @@ local SWEEP_RADIUS = 85.0
 local ABSORB_NEAR_RADIUS = 95.0
 local ABSORB_WINDOW_FRAMES = 2
 local BAG_CAPACITY = 8
+local CRAFT_WINDOW_GRACE_FRAMES = 3
 
 local TRANSMUTE_CHANCE = 0.35
 local LUCKY_PENNY_SPLIT = 0.35
@@ -541,9 +542,10 @@ local function pickupToBocId(pickup)
         end
         return bocIds.CARD
     elseif variant == PickupVariant.PICKUP_PILL then
-        if PillColor ~= nil and PillColor.PILL_GOLD ~= nil and sub == PillColor.PILL_GOLD then
-            return bocIds.GOLD_PILL
-        elseif sub == 2049 then
+        local giantFlag = (PillColor ~= nil and type(PillColor.PILL_GIANT_FLAG) == "number") and PillColor.PILL_GIANT_FLAG or 2048
+        local goldColor = (PillColor ~= nil and type(PillColor.PILL_GOLD) == "number") and PillColor.PILL_GOLD or 14
+        -- Strip PILL_GIANT_FLAG (2048) via modulo so Horse Pills stay 32-bit safe under fengari.
+        if type(sub) == "number" and sub >= 0 and (sub % giantFlag) == goldColor then
             return bocIds.GOLD_PILL
         end
         return bocIds.PILL
@@ -594,21 +596,20 @@ local function readBagContentRareWeight(player)
     return sumRareWeights(content)
 end
 
-local function resolveCurrentRareWeight(player, pKey)
+local function resolveCurrentBagState(player, pKey)
     local bufWeight, bufCount = sumRareWeights(pKey and bagBufferByPlayer[pKey] or nil)
     if hasPostAddToBagCallback() then
         if bufCount > 0 then
-            return bufWeight
+            return bufWeight, bufCount
         end
-        local contentWeight = readBagContentRareWeight(player)
-        return contentWeight
+        return readBagContentRareWeight(player)
     end
 
     local contentWeight, contentCount = readBagContentRareWeight(player)
     if contentCount > 0 then
-        return contentWeight
+        return contentWeight, contentCount
     end
-    return bufWeight
+    return bufWeight, bufCount
 end
 
 local function TryTransmuteGroundPickup(pickup, rng)
@@ -883,11 +884,16 @@ local function onPreUseBagOfCrafting(_, _itemId, rng, player)
     end
     local currentFrame = getFrameCount()
     lastBagSwingFrameByPlayer[pKey] = currentFrame
-    pendingCraftByPlayer[pKey] = {
-        frame = currentFrame,
-        rareWeight = resolveCurrentRareWeight(player, pKey),
-        rng = rng,
-    }
+    local rareWeight, slotCount = resolveCurrentBagState(player, pKey)
+    if slotCount >= BAG_CAPACITY then
+        pendingCraftByPlayer[pKey] = {
+            frame = currentFrame,
+            rareWeight = rareWeight,
+            rng = rng,
+        }
+    else
+        pendingCraftByPlayer[pKey] = nil
+    end
     return nil
 end
 
@@ -915,12 +921,20 @@ local function onPostAddCollectible(_, itemId, _charge, _firstTime, _slot, _varD
     if not pending then
         return
     end
-    if pending.frame ~= getFrameCount() then
+    local currentFrame = getFrameCount()
+    if currentFrame < pending.frame or (currentFrame - pending.frame) > CRAFT_WINDOW_GRACE_FRAMES then
         pendingCraftByPlayer[pKey] = nil
         return
     end
     if not isEligibleCraftedItem(itemId) then
         return
+    end
+    if currentFrame > pending.frame then
+        -- On delayed frames (1..CRAFT_WINDOW_GRACE_FRAMES), ignore pickups if native bag content is still full.
+        local _, contentCount = readBagContentRareWeight(player)
+        if contentCount >= BAG_CAPACITY then
+            return
+        end
     end
 
     pendingCraftByPlayer[pKey] = nil
