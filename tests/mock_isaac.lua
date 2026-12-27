@@ -613,6 +613,7 @@ local function installEnums(profile)
         COLLECTIBLE_CHAOS = 402,
         COLLECTIBLE_GLOWING_HOUR_GLASS = 422,
         COLLECTIBLE_VOID = 477,
+        COLLECTIBLE_METRONOME = 488,
         COLLECTIBLE_BOOK_OF_VIRTUES = 584,
         COLLECTIBLE_ETERNAL_D6 = 609,
         COLLECTIBLE_BIRTHRIGHT = 619,
@@ -752,6 +753,13 @@ local function installEnums(profile)
         ROOM_GREED_EXIT = 23,
         ROOM_PLANETARIUM = 24,
         ROOM_ULTRASECRET = 29,
+    }
+
+    _G.Dimension = {
+        CURRENT = -1,
+        NORMAL = 0,
+        KNIFE_PUZZLE = 1,
+        DEATH_CERTIFICATE = 2,
     }
 
     _G.UseFlag = {
@@ -931,6 +939,7 @@ function MockIsaac.Reset(profile)
         roomIndex = 84,
         stage = LevelStage.STAGE1_1,
         stageType = StageType.STAGETYPE_ORIGINAL,
+        dimension = 0,
         greedMode = false,
         difficulty = 0,
         lastPool = ItemPoolType.POOL_TREASURE,
@@ -999,6 +1008,7 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetData() return self._data end
     function EntityPlayerMT:ToPlayer() return self end
     function EntityPlayerMT:GetOtherTwin() return self._otherTwin end
+    function EntityPlayerMT:GetFlippedForm() return self._flippedForm end
     function EntityPlayerMT:GetSubPlayer() return self._subPlayer end
     function EntityPlayerMT:GetControllerIndex() return self._controllerIndex end
     function EntityPlayerMT:GetCollectibleNum(id) return self._collectibles[id] or 0 end
@@ -1266,6 +1276,7 @@ function MockIsaac.Reset(profile)
             return { SafeGridIndex = state.roomIndex, ListIndex = state.roomIndex, Data = { Type = state.roomType } }
         end,
         GetAbsoluteStageName = function() return "Stage " .. tostring(state.stage) end,
+        GetDimension = function() return state.dimension end,
         IsAscent = function() return false end,
         GetCurses = function() return 0 end,
         AddCurse = function() end,
@@ -1449,6 +1460,14 @@ function MockIsaac.GetProfile()
     return state.profile
 end
 
+function MockIsaac.SetGreedMode(enabled)
+    state.greedMode = enabled == true
+end
+
+function MockIsaac.SetDimension(dim)
+    state.dimension = dim or 0
+end
+
 function MockIsaac.CreatePlayer(playerType, opts)
     opts = opts or {}
     local controllerIndex = opts.controllerIndex or #state.players
@@ -1486,7 +1505,9 @@ function MockIsaac.CreatePlayer(playerType, opts)
         _invulnFrames = 0,
         _dead = false,
         _otherTwin = nil,
+        _flippedForm = nil,
         _subPlayer = nil,
+        Parent = opts.parent,
         _pendingCache = 0,
         InitSeed = opts.seed or MockIsaac._allocSeed(),
         Index = MockIsaac._allocIndex(),

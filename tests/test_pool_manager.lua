@@ -1,0 +1,393 @@
+local T = require("tests.mock_isaac")
+
+local function loadFresh(moduleName)
+    package.loaded[moduleName] = nil
+    return require(moduleName)
+end
+
+local function setupEnv(hooks)
+    T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+    local mod = RegisterMod("ApexRelicsPoolTest", 1)
+    loadFresh("scripts.core.compat")
+    local Registry = loadFresh("scripts.core.registry")
+    Registry.ResolveItemIds()
+    local SaveManager = loadFresh("scripts.core.save_manager")
+    SaveManager.Init(mod)
+    local PoolManager = loadFresh("scripts.core.pool_manager")
+    PoolManager.Init(mod, hooks)
+    T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+    return PoolManager, SaveManager, Registry, mod
+end
+
+local function findPassingSeed(chance, poolType)
+    local rng = RNG()
+    for seed = 1000, 50000 do
+        rng:SetSeed(seed, 35)
+        if rng:RandomFloat() < chance then
+            return seed
+        end
+    end
+    error("Failed to find passing seed for chance=" .. tostring(chance) .. " pool=" .. tostring(poolType))
+end
+
+local function findFailingSeed(chance, poolType)
+    local rng = RNG()
+    for seed = 1000, 50000 do
+        rng:SetSeed(seed, 35)
+        if rng:RandomFloat() >= chance then
+            return seed
+        end
+    end
+    error("Failed to find failing seed for chance=" .. tostring(chance) .. " pool=" .. tostring(poolType))
+end
+
+local function findSeedMatchingThreshold(PoolManager, poolType, preset, shouldPass)
+    local chance = PoolManager.GetPoolChance(poolType, preset)
+    if shouldPass then
+        return findPassingSeed(chance, poolType)
+    end
+    return findFailingSeed(chance, poolType)
+end
+
+return {
+    ["GetPoolChance returns exact preset multipliers for rare, high, frequent, and unknown pools"] = function()
+        local PoolManager = setupEnv()
+
+        local function approx(a, b)
+            return math.abs(a - b) < 1e-6
+        end
+
+        -- Standard baseline
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_SECRET, "standard"), 0.08))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_PLANETARIUM, "standard"), 0.08))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_ULTRA_SECRET, "standard"), 0.08))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_ANGEL, "standard"), 0.05))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_DEVIL, "standard"), 0.05))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_CURSE, "standard"), 0.05))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_LIBRARY, "standard"), 0.05))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_TREASURE, "standard"), 0.03))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_SHOP, "standard"), 0.03))
+
+        -- Low (0.5x)
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_SECRET, "low"), 0.04))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_ANGEL, "low"), 0.025))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_TREASURE, "low"), 0.015))
+
+        -- High (1.75x)
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_SECRET, "high"), 0.14))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_DEVIL, "high"), 0.0875))
+        assert(approx(PoolManager.GetPoolChance(ItemPoolType.POOL_SHOP, "high"), 0.0525))
+
+        -- Unknown / Greed pools return 0
+        assert(PoolManager.GetPoolChance(ItemPoolType.POOL_GREED_TREASURE, "standard") == 0)
+        assert(PoolManager.GetPoolChance(ItemPoolType.POOL_BOSS, "high") == 0)
+        assert(PoolManager.GetPoolChance(ItemPoolType.POOL_NULL, "standard") == 0)
+    end,
+
+    ["probe spam, Lemegeton, Metronome, and Glitched Crown rapid draws never consume HasRelicSpawned"] = function()
+        local PoolManager, SaveManager = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot = SaveManager.GetPlayerSlotKey(p1)
+
+        -- 1. Bag of Crafting / probe draws with Decrease = false
+        for i = 1, 50 do
+            local item = ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, false, 2000 + i, CollectibleType.COLLECTIBLE_SAD_ONION)
+            assert(item == CollectibleType.COLLECTIBLE_SAD_ONION)
+        end
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+
+        -- Pedestal spawned with probe seed must not ascend from Decrease=false context
+        local probePickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = 2001 })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, probePickup.Variant, probePickup)
+        assert(probePickup.SubType == CollectibleType.COLLECTIBLE_SAD_ONION)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+
+        -- 2. Active Lemegeton context (MC_PRE_USE_ITEM -> MC_POST_GET_COLLECTIBLE(decrease=true) -> MC_USE_ITEM)
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_LEMEGETON, CollectibleType.COLLECTIBLE_LEMEGETON, RNG(), p1, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, 3001, CollectibleType.COLLECTIBLE_SPOON_BENDER)
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_LEMEGETON, CollectibleType.COLLECTIBLE_LEMEGETON, RNG(), p1, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+        local lemePickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SPOON_BENDER, Vector(320, 280), { seed = 3001 })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, lemePickup.Variant, lemePickup)
+        assert(lemePickup.SubType == CollectibleType.COLLECTIBLE_SPOON_BENDER)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+
+        -- 3. Standalone Metronome MC_USE_ITEM context followed by Decrease=true draw on same frame
+        p1:UseActiveItem(CollectibleType.COLLECTIBLE_METRONOME)
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, 3002, CollectibleType.COLLECTIBLE_BRIMSTONE)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+        local metroPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BRIMSTONE, Vector(320, 280), { seed = 3002 })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, metroPickup.Variant, metroPickup)
+        assert(metroPickup.SubType == CollectibleType.COLLECTIBLE_BRIMSTONE)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+
+        -- 4. Glitched Crown rapid multi-draws with Decrease = true (no pedestal spawned yet)
+        T.AdvanceFrames(1)
+        for i = 1, 100 do
+            ItemPool:GetCollectible(ItemPoolType.POOL_TREASURE, true, 4000 + i, CollectibleType.COLLECTIBLE_INNER_EYE)
+        end
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+    end,
+
+    ["real pedestal ascends via TryAscendPickup and MC_POST_PICKUP_INIT in Normal/Hard, never in Greed"] = function()
+        local PoolManager, SaveManager, Registry = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot = SaveManager.GetPlayerSlotKey(p1)
+        local genesisId = Registry.GetByKey("isaac").itemId
+        assert(genesisId > 0)
+
+        -- Greed mode blocks ascension even with passing seed
+        local passSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "standard", true)
+        T.SetGreedMode(true)
+        local greedPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = passSeed })
+        assert(PoolManager.TryAscendPickup(greedPickup, ItemPoolType.POOL_SECRET) == false)
+        assert(greedPickup.SubType == CollectibleType.COLLECTIBLE_SAD_ONION)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+
+        -- Normal mode with failing seed does not ascend
+        T.SetGreedMode(false)
+        local failSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "standard", false)
+        local failPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = failSeed })
+        assert(PoolManager.TryAscendPickup(failPickup, ItemPoolType.POOL_SECRET) == false)
+        assert(failPickup.SubType == CollectibleType.COLLECTIBLE_SAD_ONION)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+
+        -- Normal mode with passing seed ascends real pedestal, tags owner, marks spawned
+        local secretSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "standard", true)
+        local realPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = secretSeed })
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, secretSeed, CollectibleType.COLLECTIBLE_SAD_ONION)
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, realPickup.Variant, realPickup)
+
+        assert(realPickup.SubType == genesisId)
+        assert(realPickup:GetData().ApexOwnerSlotKey == slot)
+        assert(SaveManager.HasRelicSpawned(slot) == true)
+
+        -- Subsequent pedestal cannot ascend once spawned=true
+        local secondPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_INNER_EYE, Vector(320, 280), { seed = secretSeed })
+        assert(PoolManager.TryAscendPickup(secondPickup, ItemPoolType.POOL_SECRET) == false)
+        assert(secondPickup.SubType == CollectibleType.COLLECTIBLE_INNER_EYE)
+    end,
+
+    ["Strawman puppet player with Parent ~= nil is ignored for ascension and ownership"] = function()
+        local PoolManager, SaveManager, Registry = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE, { controllerIndex = 0 })
+        local strawman = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 1, parent = p1 })
+        local strawmanSlot = SaveManager.GetPlayerSlotKey(strawman)
+        local magSlot = SaveManager.GetPlayerSlotKey(p1)
+        local genesisId = Registry.GetByKey("isaac").itemId
+
+        -- Pool SECRET belongs to Isaac (Strawman puppet), NOT Magdalene
+        local passSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "high", true)
+        SaveManager.GetConfig().spawnRatePreset = "high"
+        local pickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = passSeed })
+        assert(PoolManager.TryAscendPickup(pickup, ItemPoolType.POOL_SECRET) == false)
+        assert(pickup.SubType == CollectibleType.COLLECTIBLE_SAD_ONION)
+        assert(SaveManager.HasRelicSpawned(strawmanSlot) == false)
+        assert(SaveManager.HasRelicSpawned(magSlot) == false)
+
+        -- Strawman also cannot steal an existing Genesis Die pedestal
+        local relicPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, genesisId, Vector(320, 280), { seed = 9001 })
+        relicPickup:GetData().ApexOwnerSlotKey = "p0"
+        assert(PoolManager.IsAllowedOwner(relicPickup, strawman) == false)
+    end,
+
+    ["zero-pollution and Spindown Dice guard redirects all foreign and unowned relic morphs"] = function()
+        local PoolManager, _, Registry = setupEnv()
+        T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+
+        local allDefs = Registry.GetAll()
+        assert(#allDefs == 34)
+
+        local isaacDef = Registry.GetByKey("isaac")
+        local magDef = Registry.GetByKey("magdalene")
+        local tJacobDef = Registry.GetByKey("t_jacob")
+
+        -- Direct SanitizeMorph redirects every one of the 33 foreign relics past all 34 IDs
+        for _, def in ipairs(allDefs) do
+            if def.key ~= "isaac" then
+                local pickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280))
+                local redirected = PoolManager.SanitizeMorph(pickup, def.itemId)
+                assert(type(redirected) == "number" and redirected > 0, "Expected redirect for " .. def.key)
+                assert(not Registry.IsApexRelic(redirected), "Redirect landed on an Apex Relic for " .. def.key)
+            end
+        end
+
+        -- Non-relic target returns nil (unchanged)
+        local normalPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280))
+        assert(PoolManager.SanitizeMorph(normalPickup, CollectibleType.COLLECTIBLE_MAGIC_MUSHROOM) == nil)
+
+        -- Spindown stepping from highest relic ID (t_jacob) skips past all 34 relic IDs to non-relic ID
+        local spinPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BRIMSTONE, Vector(320, 280))
+        local morphed = spinPickup:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, tJacobDef.itemId, false, false, false)
+        assert(morphed == true)
+        assert(not Registry.IsApexRelic(spinPickup.SubType), "Spindown morphed into an Apex Relic!")
+        assert(spinPickup.SubType == CollectibleType.NUM_COLLECTIBLES - 1)
+
+        -- MC_POST_GET_COLLECTIBLE sanitizes any leaked foreign relic ID immediately
+        local leaked = ItemPool:GetCollectible(ItemPoolType.POOL_TREASURE, true, 5555, magDef.itemId)
+        assert(not Registry.IsApexRelic(leaked), "GetCollectible leaked Magdalene relic to Isaac run")
+
+        -- Isaac's own relic also cannot leak via unapproved GetCollectible / morph
+        local leakedSelf = ItemPool:GetCollectible(ItemPoolType.POOL_TREASURE, true, 5556, isaacDef.itemId)
+        assert(not Registry.IsApexRelic(leakedSelf), "GetCollectible leaked Isaac relic outside TryAscendPickup")
+    end,
+
+    ["Chaos compatibility allows designated pool ascension to own relic and never foreign relics"] = function()
+        local PoolManager, SaveManager, Registry = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        p1:AddCollectible(CollectibleType.COLLECTIBLE_CHAOS, 0, true)
+        local slot = SaveManager.GetPlayerSlotKey(p1)
+        local isaacId = Registry.GetByKey("isaac").itemId
+
+        -- Non-designated pool (e.g. Devil) cannot ascend for Isaac even with Chaos
+        local passDevilSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_DEVIL, "high", true)
+        SaveManager.GetConfig().spawnRatePreset = "high"
+        local devilPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BRIMSTONE, Vector(320, 280), { seed = passDevilSeed })
+        assert(PoolManager.TryAscendPickup(devilPickup, ItemPoolType.POOL_DEVIL) == false)
+        assert(not Registry.IsApexRelic(devilPickup.SubType))
+
+        -- Designated pool (Secret) ascends strictly to Isaac's Genesis Die
+        local passSecretSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "high", true)
+        local secretPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_MAGIC_MUSHROOM, Vector(320, 280), { seed = passSecretSeed })
+        assert(PoolManager.TryAscendPickup(secretPickup, ItemPoolType.POOL_SECRET) == true)
+        assert(secretPickup.SubType == isaacId)
+        assert(SaveManager.HasRelicSpawned(slot) == true)
+    end,
+
+    ["Local Co-op ownership lock blocks P2 from stealing P1 relic and allows P1 collection"] = function()
+        local collectedEvents = {}
+        local PoolManager, SaveManager, Registry = setupEnv({
+            onRelicCollected = function(player, relicDef)
+                collectedEvents[#collectedEvents + 1] = { player = player, key = relicDef.key }
+            end,
+        })
+
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local p2 = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE, { controllerIndex = 1 })
+        local slot1 = SaveManager.GetPlayerSlotKey(p1)
+        local genesisId = Registry.GetByKey("isaac").itemId
+
+        local pickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, genesisId, Vector(320, 280), { seed = 6100 })
+        pickup:GetData().ApexOwnerSlotKey = slot1
+        pickup:GetData().ApexIsQ5 = true
+
+        -- P2 Magdalene collides -> blocked (returns false)
+        assert(PoolManager.IsAllowedOwner(pickup, p2) == false)
+        local p2Collision = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, pickup.Variant, pickup, p2, false)
+        assert(p2Collision == false)
+
+        -- P1 Isaac collides -> allowed (does not return false)
+        assert(PoolManager.IsAllowedOwner(pickup, p1) == true)
+        local p1Collision = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, pickup.Variant, pickup, p1, false)
+        assert(p1Collision ~= false)
+
+        -- P1 collects Genesis Die -> marks collected & fires onRelicCollected once
+        p1:AddCollectible(genesisId, 0, true)
+        assert(SaveManager.HasRelicCollected(slot1) == true)
+        assert(#collectedEvents == 1)
+        assert(collectedEvents[1].player == p1)
+        assert(collectedEvents[1].key == "isaac")
+    end,
+
+    ["Jacob & Esau shared slot completion, T. Lazarus mirror with re-entrancy guard, and Flip block"] = function()
+        local collectedEvents = {}
+        local PoolManager, SaveManager, Registry = setupEnv({
+            onRelicCollected = function(player, relicDef)
+                collectedEvents[#collectedEvents + 1] = { player = player, key = relicDef.key }
+            end,
+        })
+
+        -- Jacob & Esau share slot key
+        local jacob = T.CreatePlayer(PlayerType.PLAYER_JACOB, { controllerIndex = 0 })
+        local esau = T.CreatePlayer(PlayerType.PLAYER_ESAU, { controllerIndex = 0 })
+        jacob._otherTwin = esau
+        esau._otherTwin = jacob
+        local twinSlot = SaveManager.GetPlayerSlotKey(jacob)
+        assert(twinSlot == SaveManager.GetPlayerSlotKey(esau))
+
+        local knotId = Registry.GetByKey("jacob_esau").itemId
+        jacob:AddCollectible(knotId, 0, true)
+        assert(SaveManager.HasRelicCollected(twinSlot) == true)
+        assert(SaveManager.HasRelicCollected(SaveManager.GetPlayerSlotKey(esau)) == true)
+        assert(#collectedEvents == 1)
+        assert(collectedEvents[1].key == "jacob_esau")
+
+        -- Tainted Lazarus A-side mirrors Hourglass of Duality onto B-side via GetFlippedForm
+        collectedEvents = {}
+        local tLazA = T.CreatePlayer(PlayerType.PLAYER_LAZARUS_B, { controllerIndex = 1 })
+        local tLazB = T.CreatePlayer(PlayerType.PLAYER_LAZARUS2_B, { controllerIndex = 1 })
+        tLazA._flippedForm = tLazB
+        tLazB._flippedForm = tLazA
+        local tLazSlot = SaveManager.GetPlayerSlotKey(tLazA)
+        local hourglassId = Registry.GetByKey("t_lazarus").itemId
+
+        tLazA:AddCollectible(hourglassId, 0, true)
+        assert(tLazA:HasCollectible(hourglassId) == true)
+        assert(tLazB:HasCollectible(hourglassId) == true, "B-side must receive mirrored Hourglass of Duality")
+        assert(SaveManager.HasRelicCollected(tLazSlot) == true)
+        assert(#collectedEvents == 1, "onRelicCollected must fire only once during T. Lazarus mirror")
+        assert(collectedEvents[1].key == "t_lazarus")
+
+        -- Flip guard blocks flipping/duplicating a Q5 relic pedestal into an extra ghost item
+        local q5Pedestal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, hourglassId, Vector(320, 280), { seed = 7777 })
+        q5Pedestal:GetData().ApexOwnerSlotKey = tLazSlot
+        q5Pedestal:GetData().ApexIsQ5 = true
+
+        -- MC_PRE_USE_ITEM cancels Flip when only Q5 pedestal is present
+        local preFlip = T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_FLIP, CollectibleType.COLLECTIBLE_FLIP, RNG(), tLazA, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        assert(preFlip == true, "Flip must be blocked when targeting a sole Q5 pedestal")
+
+        -- Q5 pedestal refuses direct morph (e.g. Flip morphing into ghost item)
+        local didMorph = q5Pedestal:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SACRED_HEART, false, false, false)
+        assert(didMorph == false)
+        assert(q5Pedestal.SubType == hourglassId)
+
+        -- Even if a Flip callback runs while a normal pedestal exists, duplicate ghost Q5 spawn is stripped
+        local normalPedestal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(200, 280), { seed = 7778 })
+        assert(normalPedestal.SubType == CollectibleType.COLLECTIBLE_SAD_ONION)
+        local preFlipMixed = T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_FLIP, CollectibleType.COLLECTIBLE_FLIP, RNG(), tLazA, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        assert(preFlipMixed ~= true, "Flip should still run when a non-Q5 pedestal is present")
+        local ghostDup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, hourglassId, Vector(320, 280), { seed = 7779 })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, ghostDup.Variant, ghostDup)
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_FLIP, CollectibleType.COLLECTIBLE_FLIP, RNG(), tLazA, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        assert(ghostDup._removed == true, "Duplicate ghost Q5 pedestal spawned during Flip must be removed")
+        assert(q5Pedestal._removed ~= true, "Original Q5 pedestal must remain intact")
+    end,
+
+    ["Death Certificate injection spawns only active uncollected players' relics once per visit"] = function()
+        local PoolManager, SaveManager, Registry = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot1 = SaveManager.GetPlayerSlotKey(p1)
+        local genesisId = Registry.GetByKey("isaac").itemId
+
+        -- Outside Death Certificate dimension -> spawns 0
+        T.SetDimension(Dimension.NORMAL)
+        assert(PoolManager.TryInjectDeathCertificate() == 0)
+
+        -- Inside Death Certificate dimension -> spawns exactly 1 pedestal (Genesis Die)
+        T.SetDimension(Dimension.DEATH_CERTIFICATE)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        local dcPickups = Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE)
+        assert(#dcPickups == 1)
+        assert(dcPickups[1].SubType == genesisId)
+        assert(dcPickups[1]:GetData().ApexOwnerSlotKey == slot1)
+        assert(dcPickups[1]:GetData().ApexDeathCertificate == true)
+
+        -- Second call in same DC visit does not duplicate
+        assert(PoolManager.TryInjectDeathCertificate() == 0)
+        assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE) == 1)
+
+        -- No foreign relics exist anywhere
+        for _, p in ipairs(dcPickups) do
+            assert(p.SubType == genesisId)
+        end
+
+        -- Already collected player gets 0 pedestals on a fresh DC visit
+        T.SetDimension(Dimension.NORMAL)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.ClearRoomEntities()
+        SaveManager.MarkRelicCollected(slot1)
+        T.SetDimension(Dimension.DEATH_CERTIFICATE)
+        assert(PoolManager.TryInjectDeathCertificate() == 0)
+    end,
+}

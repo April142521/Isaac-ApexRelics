@@ -1,0 +1,875 @@
+-- Zero-pollution pool isolation, real-pedestal ascension, Spindown guard,
+-- Local Co-op ownership locks, dual-form mirroring, Flip guard, and Death Certificate injection.
+
+local Registry = require("scripts.core.registry")
+local SaveManager = require("scripts.core.save_manager")
+
+local PoolManager = {}
+
+local PRESET_MULTIPLIERS = {
+    low = 0.5,
+    standard = 1.0,
+    high = 1.75,
+}
+
+local BASE_POOL_CHANCES = nil
+
+local modRef = nil
+local hooksRef = nil
+
+local recentPoolBySeed = {}
+local lastValidPool = nil
+local lastValidPoolFrame = nil
+local ignoredItemDepth = 0
+local ignoredItemFrame = nil
+local isMirroring = false
+
+local flipDepth = 0
+local flipFrame = nil
+local flipQ5Snapshot = nil
+
+local dcInjectedSlots = {}
+
+local function ensureBasePoolChances()
+    if BASE_POOL_CHANCES ~= nil or ItemPoolType == nil then
+        return BASE_POOL_CHANCES
+    end
+    local map = {}
+    local function setIfPresent(poolName, chance)
+        local val = ItemPoolType[poolName]
+        if type(val) == "number" then
+            map[val] = chance
+        end
+    end
+    -- Rare pools (8% standard)
+    setIfPresent("POOL_SECRET", 0.08)
+    setIfPresent("POOL_PLANETARIUM", 0.08)
+    setIfPresent("POOL_ULTRA_SECRET", 0.08)
+    -- High-tier pools (5% standard)
+    setIfPresent("POOL_ANGEL", 0.05)
+    setIfPresent("POOL_DEVIL", 0.05)
+    setIfPresent("POOL_CURSE", 0.05)
+    setIfPresent("POOL_LIBRARY", 0.05)
+    -- Frequent pools (3% standard)
+    setIfPresent("POOL_TREASURE", 0.03)
+    setIfPresent("POOL_SHOP", 0.03)
+    BASE_POOL_CHANCES = map
+    return map
+end
+
+local function resetRuntimeCaches()
+    recentPoolBySeed = {}
+    lastValidPool = nil
+    lastValidPoolFrame = nil
+    ignoredItemDepth = 0
+    ignoredItemFrame = nil
+    isMirroring = false
+    flipDepth = 0
+    flipFrame = nil
+    flipQ5Snapshot = nil
+    dcInjectedSlots = {}
+end
+
+local function getGame()
+    if Game ~= nil and (type(Game) == "function" or type(Game) == "table") then
+        return Game()
+    end
+    return nil
+end
+
+local function getFrameCount()
+    local game = getGame()
+    if game and type(game.GetFrameCount) == "function" then
+        return game:GetFrameCount()
+    end
+    if Isaac ~= nil and type(Isaac.GetFrameCount) == "function" then
+        return Isaac.GetFrameCount()
+    end
+    return 0
+end
+
+local function isGreedMode()
+    local game = getGame()
+    return game ~= nil and type(game.IsGreedMode) == "function" and game:IsGreedMode() == true
+end
+
+local function getDeathCertDimension()
+    if Dimension ~= nil and type(Dimension.DEATH_CERTIFICATE) == "number" then
+        return Dimension.DEATH_CERTIFICATE
+    end
+    return 2
+end
+
+local function getDimension()
+    local game = getGame()
+    if not game or type(game.GetLevel) ~= "function" then
+        return 0
+    end
+    local level = game:GetLevel()
+    if not level or type(level.GetDimension) ~= "function" then
+        return 0
+    end
+    return level:GetDimension()
+end
+
+local function isPuppetPlayer(player)
+    if player == nil then
+        return true
+    end
+    local ok, parent = pcall(function()
+        return player.Parent
+    end)
+    return ok and parent ~= nil
+end
+
+local function getPickupData(pickup)
+    if not pickup or type(pickup.GetData) ~= "function" then
+        return nil
+    end
+    local ok, data = pcall(function()
+        return pickup:GetData()
+    end)
+    if ok and type(data) == "table" then
+        return data
+    end
+    return nil
+end
+
+local function isQuestItem(itemId)
+    if type(itemId) ~= "number" or itemId <= 0 then
+        return false
+    end
+    if Isaac == nil or type(Isaac.GetItemConfig) ~= "function" then
+        return false
+    end
+    local itemConfig = Isaac.GetItemConfig()
+    if not itemConfig or type(itemConfig.GetCollectible) ~= "function" then
+        return false
+    end
+    local cfg = itemConfig:GetCollectible(itemId)
+    if not cfg then
+        return false
+    end
+    local questMask = (ItemConfig ~= nil and type(ItemConfig.TAG_QUEST) == "number") and ItemConfig.TAG_QUEST or (1 << 15)
+    if type(cfg.HasTags) == "function" then
+        local ok, res = pcall(cfg.HasTags, cfg, questMask)
+        if ok then
+            return res == true
+        end
+    end
+    if type(cfg.Tags) == "number" then
+        return (cfg.Tags & questMask) == questMask
+    end
+    return false
+end
+
+local function isApexPedestal(pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return false
+    end
+    if type(pickup.SubType) ~= "number" or pickup.SubType <= 0 then
+        return false
+    end
+    local data = getPickupData(pickup)
+    if data and data.ApexIsQ5 == true then
+        return true
+    end
+    return Registry.IsApexRelic(pickup.SubType)
+end
+
+local function poolInList(pools, poolType)
+    if type(pools) ~= "table" or type(poolType) ~= "number" then
+        return false
+    end
+    for _, p in ipairs(pools) do
+        if p == poolType then
+            return true
+        end
+    end
+    return false
+end
+
+local function isIgnoredActiveContext()
+    if ignoredItemDepth > 0 then
+        return true
+    end
+    if ignoredItemFrame ~= nil and ignoredItemFrame == getFrameCount() then
+        return true
+    end
+    return false
+end
+
+local function isFlipActive()
+    if flipDepth > 0 then
+        return true
+    end
+    if flipFrame ~= nil and flipFrame == getFrameCount() then
+        return true
+    end
+    return false
+end
+
+local function findNextNonRelicId(startId)
+    local candidate = startId - 1
+    while candidate > 0 and Registry.IsApexRelic(candidate) do
+        candidate = candidate - 1
+    end
+    if candidate > 0 then
+        return candidate
+    end
+
+    local maxSearch = startId + 128
+    candidate = startId + 1
+    while candidate <= maxSearch and Registry.IsApexRelic(candidate) do
+        candidate = candidate + 1
+    end
+    if candidate <= maxSearch then
+        return candidate
+    end
+
+    if CollectibleType ~= nil and type(CollectibleType.COLLECTIBLE_BREAKFAST) == "number" then
+        return CollectibleType.COLLECTIBLE_BREAKFAST
+    end
+    return 25
+end
+
+local function tagPedestal(pickup, slotKey, relicDef, isDeathCert)
+    local data = getPickupData(pickup)
+    if not data then
+        return
+    end
+    data.ApexOwnerSlotKey = slotKey
+    data.ApexOwnerRelicKey = relicDef.key
+    data.ApexRelicId = relicDef.itemId
+    data.ApexIsQ5 = true
+    if isDeathCert then
+        data.ApexDeathCertificate = true
+    end
+end
+
+local function distSquared(a, b)
+    if not a or not b then
+        return math.huge
+    end
+    local dx = (a.X or 0) - (b.X or 0)
+    local dy = (a.Y or 0) - (b.Y or 0)
+    return dx * dx + dy * dy
+end
+
+local function getCollectiblePedestals()
+    if Isaac == nil or type(Isaac.FindByType) ~= "function" then
+        return {}
+    end
+    return Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE) or {}
+end
+
+local function captureQ5Snapshot()
+    local origSet = {}
+    local records = {}
+    local q5Count = 0
+    local nonQ5Count = 0
+    for _, p in ipairs(getCollectiblePedestals()) do
+        if p and not p._removed and type(p.SubType) == "number" and p.SubType > 0 then
+            if isApexPedestal(p) then
+                origSet[p] = true
+                records[#records + 1] = {
+                    pickup = p,
+                    pos = p.Position,
+                    subType = p.SubType,
+                }
+                q5Count = q5Count + 1
+            else
+                nonQ5Count = nonQ5Count + 1
+            end
+        end
+    end
+    return {
+        origSet = origSet,
+        records = records,
+        q5Count = q5Count,
+        nonQ5Count = nonQ5Count,
+    }
+end
+
+local function matchesSnapshotGhost(pickup, snapshot)
+    if not snapshot or snapshot.origSet[pickup] then
+        return false
+    end
+    if Registry.IsApexRelic(pickup.SubType) then
+        return true
+    end
+    for _, rec in ipairs(snapshot.records) do
+        if distSquared(pickup.Position, rec.pos) <= 16 then
+            return true
+        end
+    end
+    return false
+end
+
+local function removeDuplicateQ5Pedestals(snapshot)
+    local pedestals = getCollectiblePedestals()
+    if snapshot then
+        for _, p in ipairs(pedestals) do
+            if p and not p._removed and matchesSnapshotGhost(p, snapshot) then
+                if type(p.Remove) == "function" then
+                    p:Remove()
+                end
+            end
+        end
+        return
+    end
+
+    -- Fallback deduplication when MC_USE_ITEM(FLIP) fires without MC_PRE_USE_ITEM
+    local keptByItem = {}
+    local keptRecords = {}
+    for _, p in ipairs(pedestals) do
+        if p and not p._removed and type(p.SubType) == "number" and p.SubType > 0 then
+            if Registry.IsApexRelic(p.SubType) then
+                local existing = keptByItem[p.SubType]
+                if existing then
+                    local existingData = getPickupData(existing)
+                    local currData = getPickupData(p)
+                    local keepCurrent = (existingData == nil or existingData.ApexIsQ5 ~= true)
+                        and (currData ~= nil and currData.ApexIsQ5 == true)
+                    if keepCurrent then
+                        if type(existing.Remove) == "function" then
+                            existing:Remove()
+                        end
+                        keptByItem[p.SubType] = p
+                    else
+                        if type(p.Remove) == "function" then
+                            p:Remove()
+                        end
+                    end
+                else
+                    keptByItem[p.SubType] = p
+                    keptRecords[#keptRecords + 1] = p
+                end
+            end
+        end
+    end
+
+    -- Also catch non-relic ghost pedestals overlapping a kept Q5 pedestal position
+    for _, p in ipairs(pedestals) do
+        if p and not p._removed and not Registry.IsApexRelic(p.SubType) then
+            for _, kept in ipairs(keptRecords) do
+                if p ~= kept and not kept._removed and distSquared(p.Position, kept.Position) <= 16 then
+                    if type(p.Remove) == "function" then
+                        p:Remove()
+                    end
+                    break
+                end
+            end
+        end
+    end
+end
+
+local function isIgnoredActiveItem(itemId)
+    if CollectibleType == nil or type(itemId) ~= "number" then
+        return false
+    end
+    return (CollectibleType.COLLECTIBLE_LEMEGETON ~= nil and itemId == CollectibleType.COLLECTIBLE_LEMEGETON)
+        or (CollectibleType.COLLECTIBLE_METRONOME ~= nil and itemId == CollectibleType.COLLECTIBLE_METRONOME)
+end
+
+local function onPreUseItem(_, itemId)
+    if isIgnoredActiveItem(itemId) then
+        ignoredItemDepth = ignoredItemDepth + 1
+        lastValidPool = nil
+        lastValidPoolFrame = nil
+        return nil
+    end
+    if CollectibleType ~= nil and itemId == CollectibleType.COLLECTIBLE_FLIP then
+        local snapshot = captureQ5Snapshot()
+        if snapshot.q5Count > 0 and snapshot.nonQ5Count == 0 then
+            flipQ5Snapshot = snapshot
+            return true
+        end
+        if snapshot.q5Count > 0 then
+            flipQ5Snapshot = snapshot
+            flipDepth = flipDepth + 1
+        end
+    end
+    return nil
+end
+
+local function onUseItem(_, itemId)
+    if isIgnoredActiveItem(itemId) then
+        if ignoredItemDepth > 0 then
+            ignoredItemDepth = ignoredItemDepth - 1
+        else
+            ignoredItemFrame = getFrameCount()
+        end
+        lastValidPool = nil
+        lastValidPoolFrame = nil
+        return nil
+    end
+    if CollectibleType ~= nil and itemId == CollectibleType.COLLECTIBLE_FLIP then
+        local hadDepth = flipDepth > 0
+        if hadDepth then
+            flipDepth = flipDepth - 1
+        else
+            flipFrame = getFrameCount()
+        end
+        removeDuplicateQ5Pedestals(flipQ5Snapshot)
+        if flipDepth == 0 and hadDepth then
+            flipQ5Snapshot = nil
+        end
+    end
+    return nil
+end
+
+local function onPostGetCollectible(_, selectedCollectible, poolType, decrease, seed)
+    if Registry.IsApexRelic(selectedCollectible) then
+        return PoolManager.SanitizeMorph(nil, selectedCollectible)
+    end
+    -- NEVER consume SaveManager.MarkRelicSpawned here; only cache non-probe decrease=true pool context.
+    if decrease == true and not isIgnoredActiveContext() and type(poolType) == "number" and poolType >= 0 then
+        local frame = getFrameCount()
+        if type(seed) == "number" then
+            recentPoolBySeed[seed] = {
+                poolType = poolType,
+                frame = frame,
+            }
+        end
+        lastValidPool = poolType
+        lastValidPoolFrame = frame
+    end
+    return nil
+end
+
+local function consumeCachedPoolForPickup(pickup)
+    local seed = pickup.InitSeed
+    if type(seed) == "number" and recentPoolBySeed[seed] ~= nil then
+        local entry = recentPoolBySeed[seed]
+        recentPoolBySeed[seed] = nil
+        if lastValidPool == entry.poolType and lastValidPoolFrame == entry.frame then
+            lastValidPool = nil
+            lastValidPoolFrame = nil
+        end
+        return entry.poolType
+    end
+    if lastValidPool ~= nil and lastValidPoolFrame == getFrameCount() and not isIgnoredActiveContext() then
+        local pool = lastValidPool
+        lastValidPool = nil
+        lastValidPoolFrame = nil
+        return pool
+    end
+    return nil
+end
+
+local function onPostPickupInit(_, pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return
+    end
+    if isFlipActive() then
+        if flipQ5Snapshot then
+            if matchesSnapshotGhost(pickup, flipQ5Snapshot) then
+                if type(pickup.Remove) == "function" then
+                    pickup:Remove()
+                end
+                return
+            end
+        elseif Registry.IsApexRelic(pickup.SubType) then
+            removeDuplicateQ5Pedestals(nil)
+            if pickup._removed then
+                return
+            end
+        end
+    end
+    if isGreedMode() or getDimension() == getDeathCertDimension() then
+        return
+    end
+    local cachedPool = consumeCachedPoolForPickup(pickup)
+    if cachedPool == nil then
+        return
+    end
+    PoolManager.TryAscendPickup(pickup, cachedPool)
+end
+
+local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, keepSeed, ignoreModifiers)
+    if ignoreModifiers == true then
+        return nil
+    end
+    if isApexPedestal(pickup) and subType ~= pickup.SubType then
+        return false
+    end
+    local targetVariant = variant ~= nil and variant or (pickup and pickup.Variant or nil)
+    if targetVariant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return nil
+    end
+    local redirected = PoolManager.SanitizeMorph(pickup, subType)
+    if redirected ~= nil then
+        return {
+            eType ~= nil and eType or (pickup and pickup.Type or EntityType.ENTITY_PICKUP),
+            targetVariant,
+            redirected,
+            keepPrice,
+            keepSeed,
+            ignoreModifiers,
+        }
+    end
+    return nil
+end
+
+local function onPrePickupCollision(_, pickup, collider)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return nil
+    end
+    local data = getPickupData(pickup)
+    local hasOwnerTag = (data ~= nil and (data.ApexOwnerSlotKey ~= nil or data.ApexOwnerRelicKey ~= nil))
+    if not hasOwnerTag and not Registry.IsApexRelic(pickup.SubType) then
+        return nil
+    end
+    local player = nil
+    if collider ~= nil and type(collider.ToPlayer) == "function" then
+        player = collider:ToPlayer()
+    end
+    if player == nil then
+        return nil
+    end
+    if not PoolManager.IsAllowedOwner(pickup, player) then
+        return false
+    end
+    return nil
+end
+
+local function getTaintedLazarusOtherForm(player)
+    if type(player.GetFlippedForm) == "function" then
+        local ok, flipped = pcall(player.GetFlippedForm, player)
+        if ok and flipped ~= nil and flipped ~= player then
+            return flipped
+        end
+    end
+    if type(player.GetOtherTwin) == "function" then
+        local ok, twin = pcall(player.GetOtherTwin, player)
+        if ok and twin ~= nil and twin ~= player then
+            local twinDef = Registry.GetByPlayer(twin)
+            if twinDef and twinDef.key == "t_lazarus" then
+                return twin
+            end
+        end
+    end
+    return nil
+end
+
+local function mirrorTaintedLazarusRelic(player, collectibleType)
+    local otherForm = getTaintedLazarusOtherForm(player)
+    if not otherForm then
+        return
+    end
+    local alreadyHas = false
+    if type(otherForm.HasCollectible) == "function" then
+        local ok, res = pcall(otherForm.HasCollectible, otherForm, collectibleType)
+        alreadyHas = ok and res == true
+    end
+    if alreadyHas or type(otherForm.AddCollectible) ~= "function" then
+        return
+    end
+    isMirroring = true
+    local ok, err = pcall(otherForm.AddCollectible, otherForm, collectibleType, 0, false)
+    isMirroring = false
+    if not ok and Isaac ~= nil and type(Isaac.DebugString) == "function" then
+        Isaac.DebugString("[ApexRelics] PoolManager mirror failed: " .. tostring(err))
+    end
+end
+
+local function onPostAddCollectible(_, collectibleType, _charge, firstTime, _slot, _varData, player)
+    if isMirroring then
+        return
+    end
+    if isPuppetPlayer(player) then
+        return
+    end
+    local relicDef = Registry.GetByItemId(collectibleType)
+    if not relicDef then
+        return
+    end
+
+    local slotKey = SaveManager.GetPlayerSlotKey(player)
+    local alreadyCollected = SaveManager.HasRelicCollected(slotKey)
+
+    if relicDef.key == "t_lazarus" then
+        mirrorTaintedLazarusRelic(player, collectibleType)
+    end
+
+    SaveManager.MarkRelicCollected(slotKey)
+
+    if not alreadyCollected and firstTime ~= false and hooksRef and type(hooksRef.onRelicCollected) == "function" then
+        hooksRef.onRelicCollected(player, relicDef)
+    end
+end
+
+local function onPostGameStarted()
+    resetRuntimeCaches()
+end
+
+local function onPostNewLevel()
+    recentPoolBySeed = {}
+    lastValidPool = nil
+    lastValidPoolFrame = nil
+    dcInjectedSlots = {}
+end
+
+local function onPostNewRoom()
+    recentPoolBySeed = {}
+    lastValidPool = nil
+    lastValidPoolFrame = nil
+    flipDepth = 0
+    flipFrame = nil
+    flipQ5Snapshot = nil
+    if getDimension() == getDeathCertDimension() then
+        PoolManager.TryInjectDeathCertificate()
+    else
+        dcInjectedSlots = {}
+    end
+end
+
+local function unregisterCallbacks(mod)
+    if not mod or type(mod.RemoveCallback) ~= "function" then
+        return
+    end
+    mod:RemoveCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    mod:RemoveCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
+    mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
+    mod:RemoveCallback(ModCallbacks.MC_POST_GET_COLLECTIBLE, onPostGetCollectible)
+    mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit)
+    mod:RemoveCallback(ModCallbacks.MC_PRE_PICKUP_MORPH, onPrePickupMorph)
+    mod:RemoveCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision)
+    mod:RemoveCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
+    mod:RemoveCallback(ModCallbacks.MC_PRE_USE_ITEM, onPreUseItem)
+    mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseItem)
+end
+
+function PoolManager.Init(mod, hooks)
+    if modRef ~= nil then
+        unregisterCallbacks(modRef)
+    end
+
+    modRef = mod
+    hooksRef = type(hooks) == "table" and hooks or nil
+    BASE_POOL_CHANCES = nil
+    ensureBasePoolChances()
+    resetRuntimeCaches()
+
+    if not modRef or type(modRef.AddCallback) ~= "function" then
+        return
+    end
+
+    modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    modRef:AddCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
+    modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
+    modRef:AddCallback(ModCallbacks.MC_POST_GET_COLLECTIBLE, onPostGetCollectible)
+    modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit, PickupVariant.PICKUP_COLLECTIBLE)
+    modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_MORPH, onPrePickupMorph)
+    modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision, PickupVariant.PICKUP_COLLECTIBLE)
+    modRef:AddCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
+
+    if CollectibleType ~= nil then
+        if CollectibleType.COLLECTIBLE_LEMEGETON ~= nil then
+            modRef:AddCallback(ModCallbacks.MC_PRE_USE_ITEM, onPreUseItem, CollectibleType.COLLECTIBLE_LEMEGETON)
+            modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseItem, CollectibleType.COLLECTIBLE_LEMEGETON)
+        end
+        if CollectibleType.COLLECTIBLE_METRONOME ~= nil then
+            modRef:AddCallback(ModCallbacks.MC_PRE_USE_ITEM, onPreUseItem, CollectibleType.COLLECTIBLE_METRONOME)
+            modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseItem, CollectibleType.COLLECTIBLE_METRONOME)
+        end
+        if CollectibleType.COLLECTIBLE_FLIP ~= nil then
+            modRef:AddCallback(ModCallbacks.MC_PRE_USE_ITEM, onPreUseItem, CollectibleType.COLLECTIBLE_FLIP)
+            modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseItem, CollectibleType.COLLECTIBLE_FLIP)
+        end
+    end
+end
+
+function PoolManager.GetPoolChance(poolType, preset)
+    if type(poolType) ~= "number" or poolType < 0 then
+        return 0
+    end
+    local baseMap = ensureBasePoolChances()
+    local base = baseMap and baseMap[poolType] or nil
+    if not base then
+        return 0
+    end
+    local mult = PRESET_MULTIPLIERS[preset]
+    if mult == nil then
+        mult = PRESET_MULTIPLIERS.standard
+    end
+    return base * mult
+end
+
+function PoolManager.TryAscendPickup(pickup, poolType)
+    if isGreedMode() or getDimension() == getDeathCertDimension() then
+        return false
+    end
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return false
+    end
+    if type(pickup.SubType) ~= "number" or pickup.SubType <= 0 then
+        return false
+    end
+    if pickup.Touched == true then
+        return false
+    end
+    if Registry.IsApexRelic(pickup.SubType) or isQuestItem(pickup.SubType) then
+        return false
+    end
+    local existingData = getPickupData(pickup)
+    if existingData and (existingData.ApexOwnerSlotKey ~= nil or existingData.ApexIsQ5 == true or existingData.ApexDeathCertificate == true) then
+        return false
+    end
+
+    local preset = SaveManager.GetConfig().spawnRatePreset
+    local chance = PoolManager.GetPoolChance(poolType, preset)
+    if chance <= 0 then
+        return false
+    end
+
+    local game = getGame()
+    if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
+        return false
+    end
+
+    local candidates = {}
+    local seenSlots = {}
+    local numPlayers = game:GetNumPlayers()
+    for i = 0, numPlayers - 1 do
+        local player = game:GetPlayer(i)
+        if player and not isPuppetPlayer(player) then
+            local relicDef = Registry.GetByPlayer(player)
+            if relicDef and relicDef.itemId > 0 and poolInList(relicDef.pools, poolType) then
+                local slotKey = SaveManager.GetPlayerSlotKey(player)
+                if slotKey and not seenSlots[slotKey] then
+                    seenSlots[slotKey] = true
+                    if not SaveManager.HasRelicSpawned(slotKey) and not SaveManager.HasRelicCollected(slotKey) then
+                        candidates[#candidates + 1] = {
+                            player = player,
+                            slotKey = slotKey,
+                            relicDef = relicDef,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    if #candidates == 0 then
+        return false
+    end
+
+    local rng = RNG()
+    local seed = (type(pickup.InitSeed) == "number" and pickup.InitSeed > 0) and pickup.InitSeed or 1
+    rng:SetSeed(seed, 35)
+
+    for _, cand in ipairs(candidates) do
+        if rng:RandomFloat() < chance then
+            local morphed = true
+            if type(pickup.Morph) == "function" then
+                morphed = pickup:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, cand.relicDef.itemId, true, true, true)
+            else
+                pickup.SubType = cand.relicDef.itemId
+            end
+            if morphed == false then
+                return false
+            end
+            tagPedestal(pickup, cand.slotKey, cand.relicDef, false)
+            SaveManager.MarkRelicSpawned(cand.slotKey)
+            return true
+        end
+    end
+
+    return false
+end
+
+function PoolManager.SanitizeMorph(_pickup, targetSubType)
+    if type(targetSubType) ~= "number" or not Registry.IsApexRelic(targetSubType) then
+        return nil
+    end
+    return findNextNonRelicId(targetSubType)
+end
+
+function PoolManager.IsAllowedOwner(pickup, player)
+    if not pickup or not player then
+        return false
+    end
+    if isPuppetPlayer(player) then
+        return false
+    end
+    local data = getPickupData(pickup)
+    if data and data.ApexOwnerSlotKey ~= nil then
+        return SaveManager.GetPlayerSlotKey(player) == data.ApexOwnerSlotKey
+    end
+    if data and data.ApexOwnerRelicKey ~= nil then
+        return Registry.GetLogicalKey(player:GetPlayerType()) == data.ApexOwnerRelicKey
+    end
+    if Registry.IsApexRelic(pickup.SubType) then
+        local relicDef = Registry.GetByItemId(pickup.SubType)
+        local playerKey = Registry.GetLogicalKey(player:GetPlayerType())
+        return relicDef ~= nil and playerKey == relicDef.key
+    end
+    return true
+end
+
+function PoolManager.TryInjectDeathCertificate()
+    if isGreedMode() or getDimension() ~= getDeathCertDimension() then
+        return 0
+    end
+    local game = getGame()
+    if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
+        return 0
+    end
+
+    local eligible = {}
+    local seenSlots = {}
+    local numPlayers = game:GetNumPlayers()
+    for i = 0, numPlayers - 1 do
+        local player = game:GetPlayer(i)
+        if player and not isPuppetPlayer(player) then
+            local relicDef = Registry.GetByPlayer(player)
+            if relicDef and relicDef.itemId > 0 then
+                local slotKey = SaveManager.GetPlayerSlotKey(player)
+                if slotKey and not seenSlots[slotKey] and not dcInjectedSlots[slotKey] then
+                    seenSlots[slotKey] = true
+                    if not SaveManager.HasRelicCollected(slotKey) then
+                        eligible[#eligible + 1] = {
+                            slotKey = slotKey,
+                            relicDef = relicDef,
+                        }
+                    end
+                end
+            end
+        end
+    end
+
+    if #eligible == 0 then
+        return 0
+    end
+
+    local room = type(game.GetRoom) == "function" and game:GetRoom() or nil
+    local center = (room and type(room.GetCenterPos) == "function") and room:GetCenterPos() or Vector(320, 280)
+    local spawned = 0
+
+    for i, entry in ipairs(eligible) do
+        local offsetX = (i - (#eligible + 1) / 2) * 56
+        local desiredPos = Vector(center.X + offsetX, center.Y - 40)
+        local spawnPos = (room and type(room.FindFreePickupSpawnPosition) == "function")
+            and room:FindFreePickupSpawnPosition(desiredPos, 0, true)
+            or desiredPos
+        local pickup = Isaac.Spawn(
+            EntityType.ENTITY_PICKUP,
+            PickupVariant.PICKUP_COLLECTIBLE,
+            entry.relicDef.itemId,
+            spawnPos,
+            Vector(0, 0),
+            nil
+        )
+        dcInjectedSlots[entry.slotKey] = true
+        if pickup then
+            tagPedestal(pickup, entry.slotKey, entry.relicDef, true)
+        end
+        spawned = spawned + 1
+    end
+
+    return spawned
+end
+
+return PoolManager
