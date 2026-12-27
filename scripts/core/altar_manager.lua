@@ -22,6 +22,9 @@ local FALLBACK_WALL_MARGIN = 20
 local modRef = nil
 local hooksRef = nil
 local removedHashes = {}
+local excludedItemSet = nil
+local excludedItemSetSource = nil
+local renderPlanCache = {}
 
 local EXCLUDED_ITEM_KEYS = {
     { name = "COLLECTIBLE_KEY_PIECE_1", fallback = 238 },
@@ -101,6 +104,13 @@ local function isEntityAlive(entity)
     return true
 end
 
+local function resetCaches()
+    removedHashes = {}
+    renderPlanCache = {}
+    excludedItemSet = nil
+    excludedItemSetSource = nil
+end
+
 local function safeRemoveEntity(entity)
     if not entity then
         return
@@ -108,6 +118,7 @@ local function safeRemoveEntity(entity)
     local key = getEntityKey(entity)
     if key ~= nil then
         removedHashes[key] = true
+        renderPlanCache[key] = nil
     end
     if type(entity.Remove) == "function" then
         entity:Remove()
@@ -138,7 +149,10 @@ local function getNum(obj, methodName)
     return 0
 end
 
-local function buildExcludedItemSet()
+local function getExcludedItemSet()
+    if excludedItemSet ~= nil and excludedItemSetSource == CollectibleType then
+        return excludedItemSet
+    end
     local set = {}
     for _, entry in ipairs(EXCLUDED_ITEM_KEYS) do
         local id = (CollectibleType ~= nil and type(CollectibleType[entry.name]) == "number")
@@ -148,6 +162,8 @@ local function buildExcludedItemSet()
             set[id] = true
         end
     end
+    excludedItemSet = set
+    excludedItemSetSource = CollectibleType
     return set
 end
 
@@ -202,7 +218,7 @@ local function collectEligiblePassives(player)
         end
     end
 
-    local excluded = buildExcludedItemSet()
+    local excluded = getExcludedItemSet()
     for id = 1, maxId do
         if not excluded[id] and not Registry.IsApexRelic(id) then
             local okCount, count = pcall(player.GetCollectibleNum, player, id, true)
@@ -409,11 +425,12 @@ local function findOwnerPlayer(slotKey)
 end
 
 local function onPostGameStarted()
-    removedHashes = {}
+    resetCaches()
 end
 
 local function onPostNewRoom()
     removedHashes = {}
+    renderPlanCache = {}
 end
 
 local function onPreSpawnCleanAward()
@@ -442,6 +459,17 @@ local function onPrePickupCollision(_, pickup, collider)
     return false
 end
 
+local function getRenderFingerprint(owner, relicDef)
+    local ownerKey = getEntityKey(owner) or ""
+    local relicKey = (relicDef and relicDef.key) or ""
+    local pType = getNum(owner, "GetPlayerType")
+    local itemCount = getNum(owner, "GetCollectibleCount")
+    local coins = getNum(owner, "GetNumCoins")
+    local red = getNum(owner, "GetHearts")
+    local soul = getNum(owner, "GetSoulHearts")
+    return ownerKey .. "|" .. relicKey .. "|" .. pType .. "|" .. itemCount .. "|" .. coins .. "|" .. red .. "|" .. soul
+end
+
 local function onPostPickupRender(_, pickup)
     if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
@@ -463,7 +491,21 @@ local function onPostPickupRender(_, pickup)
     local relicDef = (data.ApexOwnerRelicKey and Registry.GetByKey(data.ApexOwnerRelicKey))
         or Registry.GetByItemId(pickup.SubType)
         or Registry.GetByPlayer(owner)
-    local plan = AltarManager.EvaluateCost(owner, relicDef)
+    local cacheKey = getEntityKey(pickup)
+    local fingerprint = getRenderFingerprint(owner, relicDef)
+    local cached = cacheKey ~= nil and renderPlanCache[cacheKey] or nil
+    local plan = nil
+    if cached ~= nil and cached.fingerprint == fingerprint then
+        plan = cached.plan
+    else
+        plan = AltarManager.EvaluateCost(owner, relicDef)
+        if cacheKey ~= nil then
+            renderPlanCache[cacheKey] = {
+                fingerprint = fingerprint,
+                plan = plan,
+            }
+        end
+    end
     local label = plan and plan.displayTextEN or ""
     if label == "" then
         return
@@ -494,7 +536,7 @@ function AltarManager.Init(mod, hooks)
 
     modRef = mod
     hooksRef = type(hooks) == "table" and hooks or nil
-    removedHashes = {}
+    resetCaches()
 
     if not modRef or type(modRef.AddCallback) ~= "function" then
         return

@@ -526,4 +526,106 @@ return {
         assert(AltarManagerDual.TryPurchaseAltar(a1, i2) == false)
         assert(AltarManagerDual.TryPurchaseAltar(a2, i1) == false)
     end,
+
+    ["onPostPickupRender caches CostPlan across steady frames and invalidates on coins, items, hearts, and new room"] = function()
+        local AltarManager, _, SaveManager = setupEnv()
+        registerVanillaTestItems()
+        setMomRoom()
+
+        local cain = T.CreatePlayer(PlayerType.PLAYER_CAIN, { controllerIndex = 0, coins = 12, hearts = 6, maxHearts = 6 })
+        cain:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true)
+        cain:AddCollectible(CollectibleType.COLLECTIBLE_INNER_EYE, 0, true)
+        assert(AltarManager.TrySpawnMomAltars() == 1)
+        local altar = findAltarForSlot(SaveManager.GetPlayerSlotKey(cain))
+        assert(altar ~= nil)
+
+        local evalCalls = 0
+        local origEval = AltarManager.EvaluateCost
+        AltarManager.EvaluateCost = function(...)
+            evalCalls = evalCalls + 1
+            return origEval(...)
+        end
+
+        local cfgCalls = 0
+        local itemConfig = Isaac.GetItemConfig()
+        local origGetCollectible = itemConfig.GetCollectible
+        itemConfig.GetCollectible = function(...)
+            cfgCalls = cfgCalls + 1
+            return origGetCollectible(...)
+        end
+
+        local rendered = {}
+        local origRender = Isaac.RenderText
+        Isaac.RenderText = function(str, x, y, r, g, b, a)
+            rendered[#rendered + 1] = str
+        end
+
+        -- 10 consecutive steady frames: only 1 EvaluateCost and 1 ItemConfig scan
+        local firstFrameCfgCalls = nil
+        for i = 1, 10 do
+            T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, altar.Variant, altar, Vector(0, 0))
+            if i == 1 then
+                firstFrameCfgCalls = cfgCalls
+                assert(firstFrameCfgCalls > 0, "Expected initial ItemConfig scan on first render frame")
+            end
+        end
+        assert(evalCalls == 1, "Expected 1 EvaluateCost across 10 steady frames, got " .. tostring(evalCalls))
+        assert(cfgCalls == firstFrameCfgCalls, "Expected zero extra ItemConfig scans on steady frames")
+        assert(rendered[#rendered] == "12c + 1 Item", "Unexpected label: " .. tostring(rendered[#rendered]))
+
+        -- Coin change invalidates cache immediately
+        cain:AddCoins(20) -- 32 coins
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, altar.Variant, altar, Vector(0, 0))
+        assert(evalCalls == 2, "Expected cache invalidation after coin change")
+        assert(rendered[#rendered] == "30c", "Expected updated label '30c', got " .. tostring(rendered[#rendered]))
+        local postCoinCfgCalls = cfgCalls
+        for _ = 1, 5 do
+            T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, altar.Variant, altar, Vector(0, 0))
+        end
+        assert(evalCalls == 2 and cfgCalls == postCoinCfgCalls, "Expected cached result after coin change stabilized")
+
+        -- Item change invalidates cache immediately
+        cain:AddCoins(-20) -- back to 12 coins
+        cain:RemoveCollectible(CollectibleType.COLLECTIBLE_SAD_ONION) -- 1 passive left
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, altar.Variant, altar, Vector(0, 0))
+        assert(evalCalls == 3, "Expected cache invalidation after item removal")
+        assert(rendered[#rendered] == "All 12c", "Expected updated label 'All 12c', got " .. tostring(rendered[#rendered]))
+
+        -- MC_POST_NEW_ROOM clears render cache
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, altar.Variant, altar, Vector(0, 0))
+        assert(evalCalls == 4, "Expected MC_POST_NEW_ROOM to clear render cache")
+
+        -- Standard archetype: heart change invalidates cache immediately
+        local AltarManager2, _, SaveManager2 = setupEnv()
+        registerVanillaTestItems()
+        setMomRoom()
+        local isaac = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0, hearts = 6, maxHearts = 6 })
+        assert(AltarManager2.TrySpawnMomAltars() == 1)
+        local altar2 = findAltarForSlot(SaveManager2.GetPlayerSlotKey(isaac))
+        local evalCalls2 = 0
+        local origEval2 = AltarManager2.EvaluateCost
+        AltarManager2.EvaluateCost = function(...)
+            evalCalls2 = evalCalls2 + 1
+            return origEval2(...)
+        end
+        rendered = {}
+        local origRender2 = Isaac.RenderText
+        Isaac.RenderText = function(str)
+            rendered[#rendered + 1] = str
+        end
+        for _ = 1, 10 do
+            T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, altar2.Variant, altar2, Vector(0, 0))
+        end
+        assert(evalCalls2 == 1 and rendered[#rendered] == "1 Heart")
+        isaac:AddHearts(-5) -- down to 1 half-heart
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, altar2.Variant, altar2, Vector(0, 0))
+        assert(evalCalls2 == 2 and rendered[#rendered] == "Free (Last HP)")
+
+        -- Restore global test doubles
+        AltarManager.EvaluateCost = origEval
+        AltarManager2.EvaluateCost = origEval2
+        itemConfig.GetCollectible = origGetCollectible
+        Isaac.RenderText = origRender2
+    end,
 }
