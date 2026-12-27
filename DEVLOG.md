@@ -3,7 +3,7 @@
 ## 已知坑与约束
 
 1. `content/items.xml` 必须内联声明 `quality="4"`、`tags="quest"` 与 `cache="all"` 且省略手动 `id`，禁止再创建已废弃的 `content/items_metadata.xml`（`tags="quest"` 可阻止死证原生池污染）。
-2. `content/itempools.xml` 必须保持空节点 `<itempools />`，34 件遗物仅通过运行时底座升阶、妈妈终焉祭坛与死证维度注入生成。
+2. `content/itempools.xml` 根节点严格区分大小写，必须为 `<ItemPools></ItemPools>`（小写 `<itempools />` 会触发引擎启动 `[ASSERT]` 闪退），并保持空节点以防静态池污染。
 3. `content/giantbook.xml` 必须使用原版 `<giantbook anm2root="gfx/ui/giantbook/"><entry .../></giantbook>` 结构并省略手动 `id`，否则 `Isaac.GetGiantBookIdByName` 无法解析。
 4. EID 的 `EID:addIcon` 真实签名为 8 参数 `(shortcut, anim, frame, width, height, leftOffset, topOffset, sprite)`，参数错误会导致 `[Q5]` 徽标不显示。
 5. ANM2 的 `Sprite:SetFrame` 按完整时间轴帧数取模而非关键帧数量索引，否则光环与祭坛动画帧会被提前截断。
@@ -19,6 +19,11 @@
 15. 屏幕渲染坐标须用 `WorldToScreen(pos) + renderOffset - room:GetRenderScrollOffset()` 并跳过 `RENDER_WATER_REFLECT`，`Isaac.Spawn(ENTITY_TEAR)` 需显式设 `Height = -23.75` 防落地即碎。
 
 ## 变更与排错记录
+
+- **2026-12-27｜真机首启修复：`itempools.xml` 根节点大小写崩溃**
+  - 现象：纯忏悔 `v1.7.9b.J835` + REPENTOGON `1.0.12e` 首次启动时触发 `[ASSERT] Could not find root node 'ItemPools'` 并写 minidump 闪退。
+  - 根因：原版引擎解析 `content/itempools.xml` 严格匹配 PascalCase 根节点 `ItemPools`，而先前误写为小写 `<itempools />` 且校验器未拦截。
+  - 解法：将 `content/itempools.xml` 改为 `<ItemPools></ItemPools>`，收紧 `tools/validate_mod.py` 大小写校验，重打包并重部署，全量校验与 130/130 双版本测试通过。
 
 - **2026-12-27｜最终审查修复波次（3 Critical + 7 Important）**
   - 修复祭坛/自然底座 `GetData()` 跨房与读档丢失、莉莉丝梦魔/游魂斗篷误献祭、里该隐长按 8→0 合成与 `GetBagOfCraftingContent()` 被遮蔽等 3 项严重缺陷。

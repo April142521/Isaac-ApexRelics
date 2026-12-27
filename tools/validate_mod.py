@@ -153,10 +153,10 @@ def validate(skip_assets: bool) -> list[str]:
     # 4. content/itempools.xml
     pools_root = read_xml(MOD_ROOT / "content/itempools.xml", errors)
     if pools_root is not None:
-        if pools_root.tag != "itempools":
-            errors.append(f"content/itempools.xml root must be <itempools>, got <{pools_root.tag}>")
+        if pools_root.tag != "ItemPools":
+            errors.append(f"content/itempools.xml root must be <ItemPools> (case-sensitive), got <{pools_root.tag}>")
         if len(list(pools_root)) != 0:
-            errors.append("content/itempools.xml must remain empty (<itempools />) to prevent static pool pollution")
+            errors.append("content/itempools.xml must remain empty (<ItemPools></ItemPools>) to prevent static pool pollution")
 
     # 5. content/giantbook.xml
     gb_root = read_xml(MOD_ROOT / "content/giantbook.xml", errors)
