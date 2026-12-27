@@ -828,6 +828,7 @@ local function installEnums(profile)
         DAMAGE_CHEST = 1 << 20,
         DAMAGE_FAKE = 1 << 21,
         DAMAGE_NO_MODIFIERS = 1 << 22,
+        DAMAGE_IGNORE_ARMOR = 1 << 23,
         DAMAGE_NO_PENALTIES = 1 << 24,
     }
 
@@ -1267,6 +1268,7 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:SetMinDamageCooldown(frames) self._invulnFrames = math.max(self._invulnFrames, frames or 0) end
     function EntityPlayerMT:GetCard(slot) return self._cards[slot or 0] or 0 end
     function EntityPlayerMT:AddCard(cardId) self._cards[0] = cardId end
+    function EntityPlayerMT:SetCard(slot, cardId) self._cards[slot or 0] = cardId or 0 end
     function EntityPlayerMT:IsDead() return self._dead end
     function EntityPlayerMT:IsCoopGhost() return false end
     function EntityPlayerMT:AnimateCollectible(id) self._lastAnimatedCollectible = id end
@@ -1354,7 +1356,15 @@ function MockIsaac.Reset(profile)
     function EntityNPCMT:IsBoss() return self._isBoss == true end
     function EntityNPCMT:IsVulnerableEnemy() return not self._dead end
     function EntityNPCMT:IsActiveEnemy() return not self._dead end
-    function EntityNPCMT:TakeDamage(amount)
+    function EntityNPCMT:TakeDamage(amount, flags, source, countdown)
+        self._lastDamageAmount = amount or 0
+        self._lastDamageFlags = flags or 0
+        self._lastDamageSource = source
+        self._lastDamageCountdown = countdown or 0
+        local res = MockIsaac.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, self.Type, self, amount or 0, flags or 0, source, countdown or 0)
+        if res == false then
+            return false
+        end
         self.HitPoints = math.max(0, self.HitPoints - (amount or 0))
         if self.HitPoints <= 0 and not self._dead then
             self:Kill()

@@ -15,6 +15,7 @@ local CORE_MODULES = {
     "scripts.items.normal.11_lost",
     "scripts.items.tainted.18_t_isaac",
     "scripts.items.tainted.20_t_cain",
+    "scripts.items.tainted.28_t_lost",
 }
 
 local function clearModules()
