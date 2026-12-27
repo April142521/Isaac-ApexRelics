@@ -320,10 +320,7 @@ local function removeProjectile(proj)
     if isFriendlyEntity(proj) then
         return false
     end
-    if type(proj.Die) == "function" then
-        pcall(proj.Die, proj)
-        return true
-    elseif type(proj.Remove) == "function" then
+    if type(proj.Remove) == "function" then
         pcall(proj.Remove, proj)
         return true
     end
@@ -446,7 +443,7 @@ local function OnHolyShieldShatter(player)
         if rt then
             rt.tookHitOrShatter = true
             rt.lastShatterFrame = getFrameCount()
-            rt.lastMantleCount = 0
+            rt.lastMantleCount = getMantleCount(player)
             rt.mantleInitialized = true
         end
 
@@ -527,26 +524,6 @@ local function triggerShatterOncePerFrame(player)
     return OnHolyShieldShatter(player)
 end
 
-local function onPrePlayerTakeDmg(_, player, amount, flags)
-    if isExecutingNova or not player or not hasRelic(player) then
-        return nil
-    end
-    if not isFinite(amount) or amount <= 0 or isFakeDamage(flags) then
-        return nil
-    end
-    if isBlockedByInvincibility(player, flags) then
-        return nil
-    end
-    local rt = ensureRuntimeState(player)
-    if rt then
-        rt.tookHitOrShatter = true
-    end
-    if getMantleCount(player) == 1 then
-        triggerShatterOncePerFrame(player)
-    end
-    return nil
-end
-
 local function onEntityTakeDmg(_, entity, amount, flags)
     if isExecutingNova or not entity then
         return nil
@@ -565,11 +542,6 @@ local function onEntityTakeDmg(_, entity, amount, flags)
     if rt then
         rt.tookHitOrShatter = true
     end
-    local currentMantle = getMantleCount(player)
-    if (rt and rt.mantleInitialized and rt.lastMantleCount > 0 and currentMantle == 0)
-        or currentMantle == 1 then
-        triggerShatterOncePerFrame(player)
-    end
     return nil
 end
 
@@ -587,7 +559,7 @@ local function onPostPeffectUpdate(_, player)
         rt.mantleInitialized = true
         return
     end
-    if rt.lastMantleCount > 0 and currentMantle == 0 then
+    if rt.lastMantleCount > 0 and currentMantle < rt.lastMantleCount then
         triggerShatterOncePerFrame(player)
         return
     end
@@ -667,9 +639,6 @@ local function unregisterCallbacks(mod)
         mod:RemoveCallback(ModCallbacks.MC_POST_PLAYER_NEW_ROOM_TEMP_EFFECTS, onPostPlayerNewRoomTempEffects)
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
-    if CompatRef == nil or CompatRef.HasCallback("MC_PRE_PLAYER_TAKE_DMG") then
-        mod:RemoveCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, onPrePlayerTakeDmg)
-    end
     mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
     mod:RemoveCallback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD, onPreSpawnCleanAward)
     mod:RemoveCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)
@@ -697,9 +666,6 @@ function ShatteredSanctity.Init(mod, ctx)
         modRef:AddCallback(ModCallbacks.MC_POST_PLAYER_NEW_ROOM_TEMP_EFFECTS, onPostPlayerNewRoomTempEffects)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
-    if CompatRef == nil or CompatRef.HasCallback("MC_PRE_PLAYER_TAKE_DMG") then
-        modRef:AddCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, onPrePlayerTakeDmg)
-    end
     modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg, EntityType.ENTITY_PLAYER)
     modRef:AddCallback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD, onPreSpawnCleanAward)
     modRef:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)

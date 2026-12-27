@@ -828,7 +828,7 @@ local function installEnums(profile)
         DAMAGE_CHEST = 1 << 20,
         DAMAGE_FAKE = 1 << 21,
         DAMAGE_NO_MODIFIERS = 1 << 22,
-        DAMAGE_IGNORE_ARMOR = 1 << 23,
+        DAMAGE_IGNORE_ARMOR = 1 << 30,
         DAMAGE_NO_PENALTIES = 1 << 24,
     }
 

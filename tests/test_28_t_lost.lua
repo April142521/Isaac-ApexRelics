@@ -211,6 +211,12 @@ return {
 
         -- Populate enemy projectiles, player tear, and active enemies
         local proj1 = T.SpawnProjectile(Vector(340, 280), Vector(-4, 0))
+        local dieCalls = 0
+        local origDie = proj1.Die
+        proj1.Die = function(self)
+            dieCalls = dieCalls + 1
+            return origDie(self)
+        end
         local proj2 = T.SpawnProjectile(Vector(290, 240), Vector(2, 4))
         local playerTear = T.SpawnTear(Vector(320, 250), Vector(0, -10), player)
         local enemy1 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 280), 5000)
@@ -227,12 +233,15 @@ return {
         assert(data.noHitStreak == 0, "Expected noHitStreak reset to 0 on shield shatter")
         assert(data.sanctityStacks == 3, "Expected sanctityStacks halved (math.floor(7 / 2) == 3), got " .. tostring(data.sanctityStacks))
         assert(not proj1:Exists() and not proj2:Exists(), "Expected all enemy projectiles removed by shatter nova")
+        assert(dieCalls == 0, "Expected enemy projectiles cleared via Remove() directly, not Die()")
         assert(playerTear:Exists(), "Expected player tears NOT removed by shatter nova")
 
         local dmgTaken1 = 5000 - enemy1.HitPoints
         local dmgTaken2 = 5000 - enemy2.HitPoints
         assert(dmgTaken1 > 0 and dmgTaken1 == dmgTaken2, "Expected identical scaling true damage to all active enemies")
         assert(dmgTaken1 >= 100, "Expected massive true damage from nova consuming 4 stacks, got " .. tostring(dmgTaken1))
+        assert(DamageFlag.DAMAGE_IGNORE_ARMOR == (1 << 30),
+            "Expected DamageFlag.DAMAGE_IGNORE_ARMOR to equal Repentance bit 1 << 30")
         assert((enemy1._lastDamageFlags & DamageFlag.DAMAGE_IGNORE_ARMOR) == DamageFlag.DAMAGE_IGNORE_ARMOR,
             "Expected shatter nova to deal DAMAGE_IGNORE_ARMOR true damage")
         assert(player:HasInvincibility() and player._invulnFrames >= 90,
@@ -350,5 +359,88 @@ return {
         local _, unraised = evalStats(player, 3.5, -1.0)
         assert(unraised == -1.0,
             "Must never raise incoming MaxFireDelay < -0.75, got " .. tostring(unraised))
+    end,
+
+    test_cancelled_and_mantle_bypassing_damage_do_not_trigger_shatter = function()
+        local env = setupEnv({ holyMantle = 1 })
+        local player = env.player
+        local data = env.SaveManager.GetRelicData(player, "t_lost")
+        local room = Game():GetRoom()
+
+        clearRoom(RoomType.ROOM_BOSS)
+        clearRoom(RoomType.ROOM_BOSS)
+        assert(data.sanctityStacks == 6 and data.noHitStreak == 2)
+
+        room:SetType(RoomType.ROOM_DEFAULT)
+        room:SetClear(false)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+
+        local proj = T.SpawnProjectile(Vector(340, 280), Vector(-4, 0))
+        local enemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 280), 5000)
+
+        -- Cancelled pre-damage + Mantle-bypassing damage flags where Mantle remains 1
+        T.AdvanceFrames(5)
+        T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, player, 1, 0, nil, 0)
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, player.Type, player, 1, DamageFlag.DAMAGE_IV_BAG, nil, 0)
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, player.Type, player, 1, DamageFlag.DAMAGE_RED_HEARTS, nil, 0)
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, player.Type, player, 1, DamageFlag.DAMAGE_INVINCIBLE, nil, 0)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+
+        assert(data.sanctityStacks == 6, "Cancelled/bypassing damage must not halve sanctityStacks")
+        assert(data.noHitStreak == 2, "Cancelled/bypassing damage must not reset noHitStreak")
+        assert(proj:Exists(), "Cancelled/bypassing damage must not clear projectiles")
+        assert(enemy.HitPoints == 5000, "Cancelled/bypassing damage must not damage enemies")
+        assert(not player:HasInvincibility(), "Cancelled/bypassing damage must not grant shatter i-frames")
+    end,
+
+    test_stacked_mantle_decrement_triggers_shatter_once_per_drop = function()
+        local env = setupEnv({ holyMantle = 2 })
+        local player = env.player
+        local data = env.SaveManager.GetRelicData(player, "t_lost")
+        local room = Game():GetRoom()
+
+        clearRoom(RoomType.ROOM_BOSS)
+        clearRoom(RoomType.ROOM_BOSS)
+        clearRoom(RoomType.ROOM_BOSS)
+        clearRoom(RoomType.ROOM_DEFAULT)
+        assert(data.sanctityStacks == 10 and data.noHitStreak == 4)
+
+        room:SetType(RoomType.ROOM_DEFAULT)
+        room:SetClear(false)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+
+        local enemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 280), 5000)
+
+        -- First Mantle decrement: 2 -> 1 triggers shatter cleanly once
+        T.AdvanceFrames(10)
+        setMantle(player, 1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(data.sanctityStacks == 5, "Expected 2->1 Mantle drop to halve stacks (10 -> 5), got " .. tostring(data.sanctityStacks))
+        assert(data.noHitStreak == 0, "Expected 2->1 Mantle drop to reset noHitStreak")
+        local hpAfterFirst = enemy.HitPoints
+        assert(hpAfterFirst < 5000, "Expected 2->1 Mantle drop to damage enemy")
+        assert(player:HasInvincibility() and player._invulnFrames >= 90, "Expected 90f invincibility on 2->1 drop")
+
+        -- Steady Mantle == 1 on subsequent tick must NOT re-trigger
+        T.AdvanceFrames(10)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(data.sanctityStacks == 5 and enemy.HitPoints == hpAfterFirst,
+            "Steady Mantle==1 after 2->1 drop must not re-trigger shatter")
+
+        -- Second Mantle decrement: 1 -> 0 triggers shatter cleanly once
+        T.AdvanceFrames(10)
+        setMantle(player, 0)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(data.sanctityStacks == 2, "Expected 1->0 Mantle drop to halve stacks (5 -> 2), got " .. tostring(data.sanctityStacks))
+        local hpAfterSecond = enemy.HitPoints
+        assert(hpAfterSecond < hpAfterFirst, "Expected 1->0 Mantle drop to damage enemy again")
+
+        -- Steady Mantle == 0 on subsequent tick must NOT re-trigger
+        T.AdvanceFrames(10)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(data.sanctityStacks == 2 and enemy.HitPoints == hpAfterSecond,
+            "Steady Mantle==0 after 1->0 drop must not re-trigger shatter")
     end,
 }
