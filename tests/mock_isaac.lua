@@ -954,6 +954,7 @@ function MockIsaac.Reset(profile)
         soundsByName = soundsByName,
         sfxPlayed = {},
         overlayShown = {},
+        hudTexts = {},
         roomType = RoomType.ROOM_DEFAULT,
         roomClear = false,
         roomFirstVisit = true,
@@ -1021,6 +1022,20 @@ function MockIsaac.Reset(profile)
         end,
         Update = function() end,
         Render = function() end,
+    }
+
+    local hudObj = {
+        _shown = state.hudTexts,
+        ShowItemText = function(self, title, subtitle, isCurseDisplay)
+            table.insert(state.hudTexts, {
+                title = title,
+                subtitle = subtitle,
+                isCurseDisplay = isCurseDisplay == true,
+            })
+        end,
+        IsVisible = function()
+            return true
+        end,
     }
 
     -- Entity metatables
@@ -1330,6 +1345,7 @@ function MockIsaac.Reset(profile)
         Difficulty = 0,
         GetLevel = function() return levelObj end,
         GetRoom = function() return roomObj end,
+        GetHUD = function() return hudObj end,
         GetItemPool = function() return itemPoolObj end,
         GetNumPlayers = function() return #state.players end,
         GetPlayer = function(_, idx) return state.players[(idx or 0) + 1] end,
@@ -1719,6 +1735,18 @@ end
 
 function MockIsaac.AdvanceFrames(n)
     state.frameCount = state.frameCount + (n or 1)
+end
+
+function MockIsaac.GetOverlaysShown()
+    return state.overlayShown
+end
+
+function MockIsaac.GetSfxPlayed()
+    return state.sfxPlayed
+end
+
+function MockIsaac.GetHudTexts()
+    return state.hudTexts
 end
 
 function MockIsaac.ClearRoomEntities()

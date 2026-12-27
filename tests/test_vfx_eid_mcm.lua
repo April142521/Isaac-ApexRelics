@@ -1,0 +1,372 @@
+local T = require("tests.mock_isaac")
+
+local function loadFresh(moduleName)
+    package.loaded[moduleName] = nil
+    return require(moduleName)
+end
+
+local function setupBase()
+    _G.EID = nil
+    _G.ModConfigMenu = nil
+    T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+    local mod = RegisterMod("ApexRelicsVfxEidMcmTest", 1)
+    local Compat = loadFresh("scripts.core.compat")
+    local Registry = loadFresh("scripts.core.registry")
+    Registry.ResolveItemIds()
+    local SaveManager = loadFresh("scripts.core.save_manager")
+    SaveManager.Init(mod)
+    local PoolManager = loadFresh("scripts.core.pool_manager")
+    PoolManager.Init(mod)
+    local AltarManager = loadFresh("scripts.core.altar_manager")
+    AltarManager.Init(mod)
+    T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+    return mod, Compat, Registry, SaveManager, PoolManager, AltarManager
+end
+
+local function installMockEID(lang)
+    local eid = {
+        _icons = {},
+        _collectibles = {},
+        _modifiers = {},
+        _lang = lang or "en_us",
+    }
+    function eid:getLanguage()
+        return self._lang
+    end
+    function eid:addIcon(shortcut, animName, animFrame, width, height, leftOffset, topOffset, spriteObj)
+        self._icons[shortcut] = {
+            shortcut = shortcut,
+            animName = animName,
+            animFrame = animFrame,
+            width = width,
+            height = height,
+            leftOffset = leftOffset,
+            topOffset = topOffset,
+            sprite = spriteObj,
+        }
+    end
+    function eid:addCollectible(id, desc, name, language)
+        self._collectibles[language or "en_us"] = self._collectibles[language or "en_us"] or {}
+        self._collectibles[language or "en_us"][id] = {
+            id = id,
+            desc = desc,
+            name = name,
+            lang = language or "en_us",
+        }
+    end
+    function eid:addDescriptionModifier(key, condFn, modFn)
+        self._modifiers[key] = {
+            cond = condFn,
+            mod = modFn,
+        }
+    end
+    function eid:appendToDescription(descObj, text)
+        descObj.Description = (descObj.Description or "") .. text
+    end
+    _G.EID = eid
+    return eid
+end
+
+local function installMockMCM()
+    local mcm = {
+        OptionType = {
+            TEXT = 0,
+            SPACE = 1,
+            BOOLEAN = 2,
+            NUMBER = 3,
+            KEYBIND_KEYBOARD = 4,
+            KEYBIND_CONTROLLER = 5,
+            SCROLL = 6,
+        },
+        _removedCategories = {},
+        _settings = {},
+    }
+    function mcm.RemoveCategory(category)
+        table.insert(mcm._removedCategories, category)
+        mcm._settings[category] = nil
+    end
+    function mcm.AddSetting(category, subcategory, setting)
+        local cat = mcm._settings[category] or {}
+        mcm._settings[category] = cat
+        table.insert(cat, {
+            subcategory = subcategory,
+            setting = setting,
+        })
+    end
+    _G.ModConfigMenu = mcm
+    return mcm
+end
+
+return {
+    test_q5_vfx_awakening_plays_sfx_banner_and_giantbook_when_enabled = function()
+        local mod, _, Registry, SaveManager = setupBase()
+        local Q5Vfx = loadFresh("scripts.core.q5_vfx")
+        Q5Vfx.Init(mod)
+
+        SaveManager.GetConfig().giantbookEnabled = true
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local genesis = Registry.GetByKey("isaac")
+        Q5Vfx.TriggerAwakening(player, genesis)
+
+        local expectedSfx = Isaac.GetSoundIdByName("ApexRelicAwakenSfx")
+        assert(expectedSfx > 0, "Expected ApexRelicAwakenSfx ID from sounds.xml")
+        local sfx = T.GetSfxPlayed()
+        assert(#sfx == 1 and sfx[1].id == expectedSfx, "Expected awakening SFX to be played once")
+
+        local expectedBook = Isaac.GetGiantBookIdByName("ApexRelicAwaken")
+        assert(expectedBook > 0, "Expected ApexRelicAwaken giantbook ID")
+        local overlays = T.GetOverlaysShown()
+        assert(#overlays == 1 and overlays[1].id == expectedBook, "Expected Giantbook overlay to be shown")
+        assert(overlays[1].player == player, "Expected player to be passed to Giantbook")
+
+        local hudTexts = T.GetHudTexts()
+        assert(#hudTexts == 1, "Expected HUD streak text to be shown")
+        assert(hudTexts[1].title == genesis.nameEN, "Expected HUD title to match relic nameEN")
+        assert(hudTexts[1].subtitle == genesis.subtitleEN, "Expected HUD subtitle to match relic subtitleEN")
+    end,
+
+    test_q5_vfx_awakening_skips_giantbook_when_disabled = function()
+        local mod, _, Registry, SaveManager = setupBase()
+        local Q5Vfx = loadFresh("scripts.core.q5_vfx")
+        Q5Vfx.Init(mod)
+
+        SaveManager.GetConfig().giantbookEnabled = false
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local lantern = Registry.GetByKey("lost")
+        Q5Vfx.TriggerAwakening(player, lantern)
+
+        assert(#T.GetOverlaysShown() == 0, "Expected Giantbook to be skipped when giantbookEnabled == false")
+        local expectedSfx = Isaac.GetSoundIdByName("ApexRelicAwakenSfx")
+        assert(#T.GetSfxPlayed() == 1 and T.GetSfxPlayed()[1].id == expectedSfx, "Expected SFX to still play when Giantbook disabled")
+        assert(#T.GetHudTexts() == 1 and T.GetHudTexts()[1].title == lantern.nameEN, "Expected HUD banner to still display")
+    end,
+
+    test_q5_vfx_render_caches_sprites_and_draws_aura_and_altar_base = function()
+        local mod, _, Registry = setupBase()
+        local Q5Vfx = loadFresh("scripts.core.q5_vfx")
+        Q5Vfx.Init(mod)
+
+        local genesis = Registry.GetByKey("isaac")
+        local q5Pedestal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, genesis.itemId, Vector(240, 220))
+        q5Pedestal:GetData().ApexIsQ5 = true
+        q5Pedestal:GetData().ApexIsAltar = true
+
+        local normalPedestal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(160, 220))
+
+        local createdSprites = {}
+        local origSprite = _G.Sprite
+        _G.Sprite = setmetatable({}, {
+            __call = function()
+                local s = origSprite()
+                table.insert(createdSprites, s)
+                return s
+            end,
+        })
+
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, normalPedestal)
+        assert(#createdSprites == 0, "Expected no sprite allocation for non-Q5 pedestal")
+
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal)
+        local countAfterFirst = #createdSprites
+        assert(countAfterFirst >= 2 and countAfterFirst <= 3, "Expected cached aura/altar sprites to be allocated once")
+
+        local renderedFirst = 0
+        for _, s in ipairs(createdSprites) do
+            renderedFirst = renderedFirst + (s._renderCount or 0)
+        end
+        assert(renderedFirst >= 3, "Expected aura, altar base, and starlight renders on altar Q5 pedestal")
+
+        local hasAura = false
+        local hasAltar = false
+        for _, s in ipairs(createdSprites) do
+            if s:GetFilename() == "gfx/effects/apex_q5_aura.anm2" then hasAura = true end
+            if s:GetFilename() == "gfx/effects/apex_altar_base.anm2" then hasAltar = true end
+        end
+        assert(hasAura, "Expected apex_q5_aura.anm2 sprite")
+        assert(hasAltar, "Expected apex_altar_base.anm2 sprite")
+
+        T.AdvanceFrames(3)
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_RENDER, PickupVariant.PICKUP_COLLECTIBLE, q5Pedestal)
+        assert(#createdSprites == countAfterFirst, "Expected Sprite instances to be reused across frames, never reallocated")
+    end,
+
+    test_eid_noop_when_missing = function()
+        local mod = setupBase()
+        local EIDIntegration = loadFresh("scripts.core.eid_integration")
+        EIDIntegration.Init(mod)
+        assert(EID == nil, "Expected EID to remain nil")
+    end,
+
+    test_eid_registers_q5_icon_and_all_34_bilingual_descriptions = function()
+        local mod, _, Registry = setupBase()
+        local eid = installMockEID("zh_cn")
+        local EIDIntegration = loadFresh("scripts.core.eid_integration")
+        EIDIntegration.Init(mod)
+
+        local icon = eid._icons["ApexQ5"]
+        assert(icon ~= nil, "Expected ApexQ5 icon registration")
+        assert(icon.animName == "Idle", "Expected Idle animation")
+        assert(icon.animFrame == 0, "Expected frame 0")
+        assert(icon.width == 16 and icon.height == 16, "Expected 16x16 icon size")
+        assert(type(icon.leftOffset) == "number" and type(icon.topOffset) == "number", "Expected numeric EID offsets before sprite")
+        assert(icon.sprite ~= nil and icon.sprite:GetFilename() == "gfx/ui/apex_q5_badge.anm2", "Expected badge sprite loaded")
+
+        local all = Registry.GetAll()
+        assert(#all == 34, "Expected 34 relics")
+        local enMap = eid._collectibles["en_us"] or {}
+        local cnMap = eid._collectibles["zh_cn"] or {}
+        for _, def in ipairs(all) do
+            assert(def.itemId > 0, "Expected resolved item ID for " .. def.key)
+            local enEntry = enMap[def.itemId]
+            local cnEntry = cnMap[def.itemId]
+            assert(enEntry ~= nil and enEntry.name == def.nameEN, "Missing en_us entry for " .. def.key)
+            assert(cnEntry ~= nil and cnEntry.name == def.nameCN, "Missing zh_cn entry for " .. def.key)
+            assert(enEntry.desc:find("{{ApexQ5}}", 1, true) ~= nil, "Expected {{ApexQ5}} prefix in en_us desc for " .. def.key)
+            assert(cnEntry.desc:find("{{ApexQ5}}", 1, true) ~= nil, "Expected {{ApexQ5}} prefix in zh_cn desc for " .. def.key)
+            assert(#enEntry.desc > 20, "Expected substantive en_us description for " .. def.key)
+            assert(#cnEntry.desc > 20, "Expected substantive zh_cn description for " .. def.key)
+        end
+
+        assert(eid._modifiers["ApexRelicsAltarCost"] ~= nil, "Expected ApexRelicsAltarCost modifier")
+    end,
+
+    test_eid_altar_cost_line_covers_all_6_kinds_in_cn_and_en = function()
+        local mod = setupBase()
+        local EIDIntegration = loadFresh("scripts.core.eid_integration")
+        EIDIntegration.Init(mod)
+
+        local plans = {
+            { kind = "passive" },
+            { kind = "heart", hearts = 2 },
+            { kind = "heart", hearts = 1 },
+            { kind = "heart", hearts = 0 },
+            { kind = "coins", coins = 30 },
+            { kind = "coins_and_passive", coins = 17 },
+            { kind = "coins_all", coins = 12 },
+            { kind = "coins_all", coins = 0 },
+            { kind = "free" },
+        }
+
+        for _, plan in ipairs(plans) do
+            local en = EIDIntegration.GetAltarCostLine(plan, "en_us")
+            local cn = EIDIntegration.GetAltarCostLine(plan, "zh_cn")
+            assert(type(en) == "string" and #en > 0, "Expected non-empty EN line for " .. plan.kind)
+            assert(type(cn) == "string" and #cn > 0, "Expected non-empty CN line for " .. plan.kind)
+            assert(en ~= cn, "Expected localized EN vs CN strings for " .. plan.kind)
+        end
+
+        assert(EIDIntegration.GetAltarCostLine({ kind = "coins", coins = 30 }, "en_us"):find("30", 1, true) ~= nil)
+        assert(EIDIntegration.GetAltarCostLine({ kind = "coins", coins = 30 }, "zh_cn"):find("30", 1, true) ~= nil)
+        assert(EIDIntegration.GetAltarCostLine({ kind = "coins_and_passive", coins = 17 }, "en_us"):find("17", 1, true) ~= nil)
+        assert(EIDIntegration.GetAltarCostLine({ kind = "coins_all", coins = 12 }, "zh_cn"):find("12", 1, true) ~= nil)
+        assert(EIDIntegration.GetAltarCostLine({ kind = "passive" }, "en_us"):lower():find("passive", 1, true) ~= nil)
+        assert(EIDIntegration.GetAltarCostLine({ kind = "heart", hearts = 2 }, "zh_cn"):find("心", 1, true) ~= nil)
+        assert(EIDIntegration.GetAltarCostLine({ kind = "free" }, "en_us"):lower():find("free", 1, true) ~= nil)
+        assert(EIDIntegration.GetAltarCostLine({ kind = "free" }, "zh_cn"):find("免费", 1, true) ~= nil)
+    end,
+
+    test_eid_altar_modifier_appends_cost_for_unpaid_altar_only = function()
+        local mod, _, Registry, SaveManager = setupBase()
+        local eid = installMockEID("zh_cn")
+        local EIDIntegration = loadFresh("scripts.core.eid_integration")
+        EIDIntegration.Init(mod)
+
+        T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_SAD_ONION, { Name = "Sad Onion", Type = ItemType.ITEM_PASSIVE })
+        T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_INNER_EYE, { Name = "Inner Eye", Type = ItemType.ITEM_PASSIVE })
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { hearts = 6, maxHearts = 6 })
+        player:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_INNER_EYE)
+
+        local slotKey = SaveManager.GetPlayerSlotKey(player)
+        local genesis = Registry.GetByKey("isaac")
+        local altar = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, genesis.itemId, Vector(240, 220))
+        altar:GetData().ApexIsAltar = true
+        altar:GetData().ApexOwnerSlotKey = slotKey
+        altar:GetData().ApexOwnerRelicKey = genesis.key
+        altar:GetData().ApexAltarPaid = false
+
+        local modifier = eid._modifiers["ApexRelicsAltarCost"]
+        local descObj = {
+            ObjType = EntityType.ENTITY_PICKUP,
+            ObjVariant = PickupVariant.PICKUP_COLLECTIBLE,
+            ObjSubType = genesis.itemId,
+            Entity = altar,
+            Description = "{{ApexQ5}} Base description",
+        }
+        assert(modifier.cond(descObj) == true, "Expected modifier condition true for unpaid altar")
+        modifier.mod(descObj)
+        assert(descObj.Description:find("终焉祭坛", 1, true) ~= nil, "Expected Chinese altar cost label appended")
+        assert(descObj.Description:find("1 件", 1, true) ~= nil or descObj.Description:find("1件", 1, true) ~= nil, "Expected passive sacrifice detail appended")
+
+        altar:GetData().ApexAltarPaid = true
+        assert(modifier.cond(descObj) == false, "Expected modifier condition false for paid altar")
+
+        local normal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(160, 220))
+        assert(modifier.cond({
+            ObjType = EntityType.ENTITY_PICKUP,
+            ObjVariant = PickupVariant.PICKUP_COLLECTIBLE,
+            ObjSubType = CollectibleType.COLLECTIBLE_SAD_ONION,
+            Entity = normal,
+            Description = "Normal item",
+        }) == false, "Expected modifier condition false for normal pedestal")
+    end,
+
+    test_mcm_noop_when_missing = function()
+        local mod = setupBase()
+        local MCMConfig = loadFresh("scripts.core.mcm_config")
+        MCMConfig.Init(mod)
+        assert(ModConfigMenu == nil, "Expected ModConfigMenu to remain nil")
+    end,
+
+    test_mcm_registers_3_settings_synced_with_save_manager = function()
+        local mod, _, _, SaveManager = setupBase()
+        local mcm = installMockMCM()
+        local MCMConfig = loadFresh("scripts.core.mcm_config")
+        MCMConfig.Init(mod)
+
+        local saveCount = 0
+        local origSave = SaveManager.Save
+        SaveManager.Save = function()
+            saveCount = saveCount + 1
+            return origSave()
+        end
+
+        local entries = mcm._settings["Apex Relics"]
+        assert(entries ~= nil and #entries == 3, "Expected exactly 3 settings in category 'Apex Relics'")
+
+        local pity = entries[1].setting
+        local rate = entries[2].setting
+        local book = entries[3].setting
+
+        assert(pity.Type == mcm.OptionType.BOOLEAN, "Expected Pity Altar BOOLEAN setting")
+        assert(pity.CurrentSetting() == true, "Expected pityAltarEnabled default true")
+        pity.OnChange(false)
+        assert(SaveManager.GetConfig().pityAltarEnabled == false, "Expected pityAltarEnabled updated to false")
+        assert(pity.CurrentSetting() == false, "Expected CurrentSetting synced")
+        assert(saveCount == 1, "Expected SaveManager.Save called")
+
+        assert(rate.Type == mcm.OptionType.NUMBER, "Expected Spawn Rate NUMBER setting")
+        assert(rate.Minimum == 1 and rate.Maximum == 3, "Expected 1..3 preset range")
+        assert(rate.CurrentSetting() == 2, "Expected default 'standard' preset -> 2")
+        rate.OnChange(1)
+        assert(SaveManager.GetConfig().spawnRatePreset == "low", "Expected preset 1 -> 'low'")
+        assert(rate.Display():lower():find("low", 1, true) ~= nil, "Expected display label to mention Low")
+        rate.OnChange(3)
+        assert(SaveManager.GetConfig().spawnRatePreset == "high", "Expected preset 3 -> 'high'")
+        assert(rate.Display():lower():find("high", 1, true) ~= nil, "Expected display label to mention High")
+        rate.OnChange(2)
+        assert(SaveManager.GetConfig().spawnRatePreset == "standard", "Expected preset 2 -> 'standard'")
+        assert(saveCount == 4, "Expected SaveManager.Save called on each rate change")
+
+        assert(book.Type == mcm.OptionType.BOOLEAN, "Expected Giantbook BOOLEAN setting")
+        assert(book.CurrentSetting() == true, "Expected giantbookEnabled default true")
+        book.OnChange(false)
+        assert(SaveManager.GetConfig().giantbookEnabled == false, "Expected giantbookEnabled updated to false")
+        assert(book.CurrentSetting() == false, "Expected CurrentSetting synced")
+        assert(saveCount == 5, "Expected SaveManager.Save called on giantbook toggle")
+
+        assert(mod:HasData() == true, "Expected persisted mod save envelope")
+        SaveManager.Save = origSave
+    end,
+}
