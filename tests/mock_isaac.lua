@@ -607,6 +607,7 @@ local function installEnums(profile)
         COLLECTIBLE_BRIMSTONE = 118,
         COLLECTIBLE_RAZOR_BLADE = 126,
         COLLECTIBLE_PRAYER_CARD = 146,
+        COLLECTIBLE_POLYPHEMUS = 169,
         COLLECTIBLE_SACRED_HEART = 182,
         COLLECTIBLE_D100 = 283,
         COLLECTIBLE_D4 = 284,
@@ -906,6 +907,63 @@ local function installEnums(profile)
         COIN_LUCKYPENNY = 5,
         COIN_STICKYNICKEL = 6,
         COIN_GOLDEN = 7,
+    }
+
+    _G.KeySubType = {
+        KEY_NORMAL = 1,
+        KEY_GOLDEN = 2,
+        KEY_DOUBLEPACK = 3,
+        KEY_CHARGED = 4,
+    }
+
+    _G.BombSubType = {
+        BOMB_NORMAL = 1,
+        BOMB_DOUBLEPACK = 2,
+        BOMB_TROLL = 3,
+        BOMB_GOLDEN = 4,
+        BOMB_SUPERTROLL = 5,
+        BOMB_GOLDENTROLL = 6,
+        BOMB_GIGA = 7,
+    }
+
+    _G.BatterySubType = {
+        BATTERY_NORMAL = 1,
+        BATTERY_MICRO = 2,
+        BATTERY_MEGA = 3,
+        BATTERY_GOLDEN = 4,
+    }
+
+    _G.BagOfCraftingPickup = {
+        BOC_NONE = 0,
+        BOC_RED_HEART = 1,
+        BOC_SOUL_HEART = 2,
+        BOC_BLACK_HEART = 3,
+        BOC_ETERNAL_HEART = 4,
+        BOC_GOLD_HEART = 5,
+        BOC_BONE_HEART = 6,
+        BOC_ROTTEN_HEART = 7,
+        BOC_PENNY = 8,
+        BOC_NICKEL = 9,
+        BOC_DIME = 10,
+        BOC_LUCKY_PENNY = 11,
+        BOC_KEY = 12,
+        BOC_GOLD_KEY = 13,
+        BOC_CHARGED_KEY = 14,
+        BOC_BOMB = 15,
+        BOC_GOLD_BOMB = 16,
+        BOC_GIGA_BOMB = 17,
+        BOC_MINI_BATTERY = 18,
+        BOC_BATTERY = 19,
+        BOC_MEGA_BATTERY = 20,
+        BOC_CARD = 21,
+        BOC_PILL = 22,
+        BOC_RUNE = 23,
+        BOC_DICE_SHARD = 24,
+        BOC_CRACKED_KEY = 25,
+        BOC_GOLD_PENNY = 26,
+        BOC_GOLD_PILL = 27,
+        BOC_GOLD_BATTERY = 28,
+        BOC_POOP = 29,
     }
 
     _G.ItemConfig = {
@@ -1214,6 +1272,22 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:AnimateCollectible(id) self._lastAnimatedCollectible = id end
     function EntityPlayerMT:UseActiveItem(id, useFlags, slot)
         return MockIsaac.FireCallback(ModCallbacks.MC_USE_ITEM, id, id, self:GetCollectibleRNG(id), self, useFlags or 0, slot or ActiveSlot.SLOT_PRIMARY, 0)
+    end
+    function EntityPlayerMT:GetBagOfCraftingContent()
+        local copy = {}
+        for i, v in ipairs(self._bagContent or {}) do
+            copy[i] = v
+        end
+        return copy
+    end
+    function EntityPlayerMT:SetBagOfCraftingContent(tbl)
+        local copy = {}
+        if type(tbl) == "table" then
+            for i, v in ipairs(tbl) do
+                copy[i] = v
+            end
+        end
+        self._bagContent = copy
     end
     _G.EntityPlayer = EntityPlayerMT
 
@@ -1774,6 +1848,15 @@ function MockIsaac.CreatePlayer(playerType, opts)
         _activeItems = opts.activeItems or {},
         _activeCharges = opts.activeCharges or {},
         _cards = opts.cards or {},
+        _bagContent = (function()
+            local copy = {}
+            if type(opts.bagContent) == "table" then
+                for i, v in ipairs(opts.bagContent) do
+                    copy[i] = v
+                end
+            end
+            return copy
+        end)(),
         _effects = (function()
             local effectCounts = {}
             if opts.holyMantle and opts.holyMantle > 0 then
