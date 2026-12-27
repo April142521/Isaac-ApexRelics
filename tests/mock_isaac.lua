@@ -869,6 +869,12 @@ local function installEnums(profile)
         CARD_HOLY = 51,
         CARD_CHAOS = 42,
         CARD_SOUL_ISAAC = 81,
+        RUNE_PERTHRO = 37,
+        CARD_DICE_SHARD = 49,
+    }
+
+    _G.SlotVariant = {
+        SHOP_RESTOCK_MACHINE = 10,
     }
 
     _G.HeartSubType = {
@@ -969,6 +975,7 @@ function MockIsaac.Reset(profile)
         difficulty = 0,
         lastPool = ItemPoolType.POOL_TREASURE,
         poolBlacklist = {},
+        poolItems = {},
         debugLogs = {},
     }
 
@@ -1125,6 +1132,27 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetActiveItem(slot) return self._activeItems[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
     function EntityPlayerMT:GetActiveCharge(slot) return self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
     function EntityPlayerMT:SetActiveCharge(c, slot) self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] = c end
+    function EntityPlayerMT:AddActiveCharge(charge, slot, _flashHUD, overcharge, _force)
+        slot = slot or ActiveSlot.SLOT_PRIMARY
+        local activeId = self:GetActiveItem(slot)
+        if type(activeId) ~= "number" or activeId <= 0 then
+            return 0
+        end
+        local current = self._activeCharges[slot] or 0
+        local target = current + (charge or 0)
+        local cfg = state.itemsById[activeId]
+        if cfg and type(cfg.MaxCharges) == "number" then
+            local cap = cfg.MaxCharges
+            if overcharge == true and cap > 0 then
+                cap = cap * 2
+            end
+            target = math.max(0, math.min(cap, target))
+        else
+            target = math.max(0, target)
+        end
+        self._activeCharges[slot] = target
+        return target - current
+    end
     function EntityPlayerMT:DischargeActiveItem(slot) self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] = 0 end
     function EntityPlayerMT:GetEffects() return self._effects end
     function EntityPlayerMT:HasInvincibility() return self._invulnFrames > 0 end
@@ -1279,6 +1307,28 @@ function MockIsaac.Reset(profile)
         end,
         GetSeed = function()
             return 12345
+        end,
+        GetCollectiblesFromPool = function(_, poolType)
+            local list = state.poolItems[poolType]
+            if not list then
+                return {}
+            end
+            local out = {}
+            for _, item in ipairs(list) do
+                if type(item) == "number" then
+                    out[#out + 1] = {
+                        itemID = item,
+                        initialWeight = 1.0,
+                        weight = 1.0,
+                        decreaseBy = 1.0,
+                        removeOn = 0.1,
+                        isUnlocked = true,
+                    }
+                elseif type(item) == "table" then
+                    out[#out + 1] = item
+                end
+            end
+            return out
         end,
     }
     _G.ItemPool = itemPoolObj
@@ -1553,6 +1603,10 @@ function MockIsaac.SetDoor(slot, pos)
     end
 end
 
+function MockIsaac.SetPoolItems(poolType, items)
+    state.poolItems[poolType] = items
+end
+
 function MockIsaac.RegisterCollectibleConfig(id, cfg)
     local tags = cfg.Tags or 0
     local entry = {
@@ -1561,6 +1615,8 @@ function MockIsaac.RegisterCollectibleConfig(id, cfg)
         Name = cfg.Name or ("Item " .. tostring(id)),
         Description = cfg.Description or "",
         Quality = cfg.Quality or 0,
+        MaxCharges = cfg.MaxCharges or 0,
+        ChargeType = cfg.ChargeType or 0,
         Tags = tags,
         HasTags = function(self, mask)
             return (self.Tags & mask) == mask

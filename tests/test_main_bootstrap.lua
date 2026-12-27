@@ -10,6 +10,7 @@ local CORE_MODULES = {
     "scripts.core.q5_vfx",
     "scripts.core.eid_integration",
     "scripts.core.mcm_config",
+    "scripts.items.normal.01_isaac",
 }
 
 local function clearModules()
@@ -320,14 +321,14 @@ return {
         local received = {}
         local callsA = 0
         local ok1 = ApexRelics.RegisterRelicModule({
-            Key = "isaac",
+            Key = "dummy_relic_a",
             Init = function(mod, ctx)
                 callsA = callsA + 1
                 received.mod = mod
                 received.ctx = ctx
             end,
         })
-        assert(ok1 == true, "Expected first registration of 'isaac' to succeed")
+        assert(ok1 == true, "Expected first registration of 'dummy_relic_a' to succeed")
         assert(callsA == 1, "Expected Init called once")
         assert(received.mod == ApexRelics.Mod, "Expected ApexRelics.Mod passed to Init")
         assert(received.ctx == ApexRelics.Ctx, "Expected ApexRelics.Ctx passed to Init")
@@ -336,22 +337,22 @@ return {
 
         local callsADup = 0
         local okDup = ApexRelics.RegisterRelicModule({
-            Key = "isaac",
+            Key = "dummy_relic_a",
             Init = function()
                 callsADup = callsADup + 1
             end,
         })
-        assert(okDup == false, "Expected duplicate registration of 'isaac' to return false")
+        assert(okDup == false, "Expected duplicate registration of 'dummy_relic_a' to return false")
         assert(callsA == 1 and callsADup == 0, "Expected duplicate Key not to re-run Init")
 
         local callsB = 0
         local okB = ApexRelics.RegisterRelicModule({
-            Key = "magdalene",
+            Key = "dummy_relic_b",
             Init = function()
                 callsB = callsB + 1
             end,
         })
-        assert(okB == true and callsB == 1, "Expected distinct key 'magdalene' to register independently")
+        assert(okB == true and callsB == 1, "Expected distinct key 'dummy_relic_b' to register independently")
     end,
 
     test_register_relic_module_guards_invalid_and_throwing_modules = function()

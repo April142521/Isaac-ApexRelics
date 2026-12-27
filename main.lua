@@ -5,6 +5,7 @@ local ALTAR_PAY_SFX = "ApexAltarPaySfx"
 
 -- Append one module path per relic here (e.g., "scripts.items.normal.01_isaac").
 local ITEM_MODULES = {
+    "scripts.items.normal.01_isaac",
 }
 
 local MISSING_REPENTOGON_LINES = {
