@@ -13,7 +13,9 @@ local BOSS_NOHIT_CHARGE_REFUND = 3
 local MAX_SAMPLE_ATTEMPTS = 24
 local DICE_TRIGGER_RADIUS = 52
 local DEFAULT_SLOT_RESTOCK_MACHINE = 10
+local DEFAULT_EFFECT_DICE_FLOOR = 76
 local DEFAULT_BREAKFAST_ID = 25
+local MIN_MAX_FIRE_DELAY = -0.75
 
 local STAT_KEYS = { "damage", "firedelay", "luck", "speed" }
 
@@ -37,6 +39,8 @@ local statCacheFlags = {}
 local rerollWindow = nil
 local isReplacing = false
 local roomDamagedBySlot = {}
+local diceRoomConsumed = {}
+local restockMachineState = {}
 
 local function getGame()
     if Game ~= nil and (type(Game) == "function" or type(Game) == "table") then
@@ -90,6 +94,62 @@ local function getRestockMachineVariant()
         return SlotVariant.SHOP_RESTOCK_MACHINE
     end
     return DEFAULT_SLOT_RESTOCK_MACHINE
+end
+
+local function getDiceFloorVariant()
+    if EffectVariant ~= nil and type(EffectVariant.DICE_FLOOR) == "number" then
+        return EffectVariant.DICE_FLOOR
+    end
+    return DEFAULT_EFFECT_DICE_FLOOR
+end
+
+local function getEntityTrackingKey(entity)
+    if entity == nil then
+        return nil
+    end
+    if type(GetPtrHash) == "function" then
+        local ok, hash = pcall(GetPtrHash, entity)
+        if ok and type(hash) == "number" and hash ~= 0 then
+            return "h:" .. tostring(hash)
+        end
+    end
+    local okSeed, seed = pcall(function()
+        return entity.InitSeed
+    end)
+    if okSeed and type(seed) == "number" and seed ~= 0 then
+        return "s:" .. tostring(seed)
+    end
+    local okIdx, idx = pcall(function()
+        return entity.Index
+    end)
+    if okIdx and type(idx) == "number" then
+        return "i:" .. tostring(idx)
+    end
+    return tostring(entity)
+end
+
+local function isOwnedByAnyPlayer(itemId)
+    local game = getGame()
+    if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
+        return false
+    end
+    local numPlayers = game:GetNumPlayers()
+    for i = 0, numPlayers - 1 do
+        local p = game:GetPlayer(i)
+        if p and not isPuppetPlayer(p) and type(p.HasCollectible) == "function" then
+            local ok, has = pcall(p.HasCollectible, p, itemId)
+            if ok and has == true then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function consumeFromItemPool(itemPool, itemId)
+    if itemPool and type(itemPool.RemoveCollectible) == "function" and type(itemId) == "number" and itemId > 0 then
+        pcall(itemPool.RemoveCollectible, itemPool, itemId)
+    end
 end
 
 local function getGenesisItemId()
@@ -262,6 +322,8 @@ local function resetRuntimeState()
     rerollWindow = nil
     isReplacing = false
     roomDamagedBySlot = {}
+    diceRoomConsumed = {}
+    restockMachineState = {}
 end
 
 local function expireStaleWindow()
@@ -361,7 +423,54 @@ local function ApplyRerollImprint(player, pickup, oldItemId)
     }
 end
 
-local function hasActiveRestockMachine()
+local function checkRestockMachineState(slot, currentFrame)
+    if not slot or type(slot.GetSprite) ~= "function" then
+        return false
+    end
+    local okSpr, spr = pcall(slot.GetSprite, slot)
+    if not okSpr or not spr or type(spr.GetAnimation) ~= "function" then
+        return false
+    end
+    local okAnim, anim = pcall(spr.GetAnimation, spr)
+    if not okAnim then
+        return false
+    end
+    local key = getEntityTrackingKey(slot)
+    if key == nil then
+        return false
+    end
+    local st = restockMachineState[key]
+    if st == nil then
+        st = { lastAnim = nil, triggerFrame = nil }
+        restockMachineState[key] = st
+    end
+
+    if anim == "Prize" then
+        local sprFrame = 0
+        if type(spr.GetFrame) == "function" then
+            local okFr, fr = pcall(spr.GetFrame, spr)
+            if okFr and type(fr) == "number" then
+                sprFrame = fr
+            end
+        end
+        if st.lastAnim ~= "Prize" then
+            st.lastAnim = "Prize"
+            if sprFrame <= 1 then
+                st.triggerFrame = currentFrame
+                return true
+            end
+            st.triggerFrame = nil
+            return false
+        end
+        return st.triggerFrame == currentFrame
+    end
+
+    st.lastAnim = anim
+    st.triggerFrame = nil
+    return false
+end
+
+local function hasActiveRestockMachine(observeOnly)
     if Isaac == nil or type(Isaac.FindByType) ~= "function" then
         return false
     end
@@ -369,12 +478,39 @@ local function hasActiveRestockMachine()
     if type(slots) ~= "table" then
         return false
     end
+    local currentFrame = getFrameCount()
+    local triggered = false
     for _, slot in ipairs(slots) do
-        if slot and type(slot.GetSprite) == "function" then
-            local okSpr, spr = pcall(slot.GetSprite, slot)
+        if checkRestockMachineState(slot, currentFrame) and not observeOnly then
+            triggered = true
+        end
+    end
+    return triggered
+end
+
+local function getDiceRoomKey(level, desc)
+    local stage = (type(level.GetStage) == "function") and level:GetStage() or 0
+    local stageType = (type(level.GetStageType) == "function") and level:GetStageType() or 0
+    local dim = (type(level.GetDimension) == "function") and level:GetDimension() or 0
+    local roomIdx = (desc and (desc.ListIndex or desc.SafeGridIndex))
+        or ((type(level.GetCurrentRoomIndex) == "function") and level:GetCurrentRoomIndex() or 0)
+    return tostring(stage) .. ":" .. tostring(stageType) .. ":" .. tostring(dim) .. ":" .. tostring(roomIdx)
+end
+
+local function isDiceFloorSpent()
+    if Isaac == nil or type(Isaac.FindByType) ~= "function" or EntityType == nil or EntityType.ENTITY_EFFECT == nil then
+        return false
+    end
+    local effects = Isaac.FindByType(EntityType.ENTITY_EFFECT, getDiceFloorVariant())
+    if type(effects) ~= "table" then
+        return false
+    end
+    for _, eff in ipairs(effects) do
+        if eff and type(eff.GetSprite) == "function" then
+            local okSpr, spr = pcall(eff.GetSprite, eff)
             if okSpr and spr and type(spr.GetAnimation) == "function" then
                 local okAnim, anim = pcall(spr.GetAnimation, spr)
-                if okAnim and anim == "Prize" then
+                if okAnim and (anim == "Used" or anim == "Empty" or anim == "Broken") then
                     return true
                 end
             end
@@ -401,12 +537,22 @@ local function isActiveDiceRoomTrigger()
     if subtype ~= 4 and subtype ~= 6 then
         return false
     end
+    if isDiceFloorSpent() then
+        return false
+    end
+    local roomKey = getDiceRoomKey(level, desc)
+    local currentFrame = getFrameCount()
+    local consumedFrame = diceRoomConsumed[roomKey]
+    if consumedFrame ~= nil and consumedFrame ~= currentFrame then
+        return false
+    end
     local center = type(room.GetCenterPos) == "function" and room:GetCenterPos() or nil
     if not center then
         return false
     end
     for _, holder in ipairs(findGenesisDieHolders()) do
         if holder.Position and type(holder.Position.Distance) == "function" and holder.Position:Distance(center) <= DICE_TRIGGER_RADIUS then
+            diceRoomConsumed[roomKey] = currentFrame
             return true
         end
     end
@@ -424,7 +570,7 @@ local function getActiveRerollHolders()
         return nil
     end
 
-    if hasActiveRestockMachine() or isActiveDiceRoomTrigger() then
+    if hasActiveRestockMachine(false) or isActiveDiceRoomTrigger() then
         local holders = findGenesisDieHolders()
         if #holders > 0 then
             return holders
@@ -504,21 +650,32 @@ local function pickFloorReplacement(player, pickup, oldItemId, targetSubType, fl
     if type(itemPool.GetCollectiblesFromPool) == "function" then
         local okList, poolList = pcall(itemPool.GetCollectiblesFromPool, itemPool, poolType)
         if okList and type(poolList) == "table" and #poolList > 0 then
-            local eligible = {}
+            local unownedEligible = {}
+            local allEligible = {}
             local seen = {}
-            local maxPoolQuality = -1
             for _, entry in ipairs(poolList) do
                 local id = (type(entry) == "table") and (entry.itemID or entry.ItemID) or entry
                 local weight = (type(entry) == "table") and entry.weight or 1.0
+                local removeOn = (type(entry) == "table" and type(entry.removeOn) == "number") and entry.removeOn or 0
                 local unlocked = (type(entry) == "table") and entry.isUnlocked
-                if (weight == nil or weight > 0) and unlocked ~= false and not seen[id]
+                if (weight == nil or (weight > 0 and weight > removeOn))
+                    and unlocked ~= false and not seen[id]
                     and isEligibleReplacementId(id, oldItemId, breakfastId) then
                     seen[id] = true
                     local q = getItemQuality(id)
-                    eligible[#eligible + 1] = { id = id, quality = q }
-                    if q > maxPoolQuality then
-                        maxPoolQuality = q
+                    local rec = { id = id, quality = q }
+                    allEligible[#allEligible + 1] = rec
+                    if not isOwnedByAnyPlayer(id) then
+                        unownedEligible[#unownedEligible + 1] = rec
                     end
+                end
+            end
+
+            local eligible = (#unownedEligible > 0) and unownedEligible or allEligible
+            local maxPoolQuality = -1
+            for _, item in ipairs(eligible) do
+                if item.quality > maxPoolQuality then
+                    maxPoolQuality = item.quality
                 end
             end
 
@@ -538,7 +695,9 @@ local function pickFloorReplacement(player, pickup, oldItemId, targetSubType, fl
             end
 
             if #candidates > 0 then
-                return candidates[rng:RandomInt(#candidates) + 1]
+                local chosen = candidates[rng:RandomInt(#candidates) + 1]
+                consumeFromItemPool(itemPool, chosen)
+                return chosen
             end
             return nil
         end
@@ -554,9 +713,10 @@ local function pickFloorReplacement(player, pickup, oldItemId, targetSubType, fl
     for attempt = 1, MAX_SAMPLE_ATTEMPTS do
         local probeSeed = normalizeSeed(rng:Next() + attempt * 17)
         local candidate = itemPool:GetCollectible(poolType, false, probeSeed, targetSubType)
-        if isEligibleReplacementId(candidate, oldItemId, breakfastId) then
+        if isEligibleReplacementId(candidate, oldItemId, breakfastId) and not isOwnedByAnyPlayer(candidate) then
             local q = getItemQuality(candidate)
             if q >= floor then
+                consumeFromItemPool(itemPool, candidate)
                 return candidate
             end
             if q > bestQuality then
@@ -566,6 +726,9 @@ local function pickFloorReplacement(player, pickup, oldItemId, targetSubType, fl
         end
     end
 
+    if bestId ~= nil then
+        consumeFromItemPool(itemPool, bestId)
+    end
     return bestId
 end
 
@@ -609,17 +772,22 @@ local function onUseCard(_, cardId, player)
         return nil
     end
     local frame = getFrameCount()
-    if rerollWindow ~= nil and rerollWindow.source == "pre_card" and rerollWindow.frame == frame and rerollWindow.morphed then
+    if rerollWindow ~= nil and rerollWindow.source == "pre_card" and rerollWindow.frame == frame then
+        -- Always close the pre-card window cleanly on MC_USE_CARD, even if no pedestal morphed.
         rerollWindow = nil
         return nil
     end
-    if hasGenesisDie(player) then
-        rerollWindow = {
-            frame = frame,
-            player = player,
-            source = "card",
-            morphed = false,
-        }
+    if CompatRef == nil or not CompatRef.HasCallback("MC_PRE_USE_CARD") then
+        if hasGenesisDie(player) then
+            rerollWindow = {
+                frame = frame,
+                player = player,
+                source = "card",
+                morphed = false,
+            }
+        end
+    else
+        rerollWindow = nil
     end
     return nil
 end
@@ -648,6 +816,7 @@ local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, k
         return nil
     end
 
+    -- Reject all morphs (including keepSeed=true passive cycles) outside an explicit single-frame active reroll source.
     local holders = getActiveRerollHolders()
     if not holders or #holders == 0 then
         return nil
@@ -696,9 +865,11 @@ local function onEvaluateCache(_, player, cacheFlag)
     elseif cacheFlag == CacheFlag.CACHE_FIREDELAY then
         local bonusTps = tonumber(stats.firedelay) or 0
         if bonusTps > 0 then
-            local currentTps = 30.0 / math.max(0.01, (player.MaxFireDelay or 10) + 1.0)
+            local incomingDelay = player.MaxFireDelay or 10
+            local currentTps = 30.0 / math.max(0.01, incomingDelay + 1.0)
             local nextTps = currentTps + bonusTps
-            player.MaxFireDelay = math.max(0.0, (30.0 / nextTps) - 1.0)
+            local candidateDelay = math.max(MIN_MAX_FIRE_DELAY, (30.0 / nextTps) - 1.0)
+            player.MaxFireDelay = math.min(incomingDelay, candidateDelay)
         end
     elseif cacheFlag == CacheFlag.CACHE_LUCK then
         local bonus = tonumber(stats.luck) or 0
@@ -784,6 +955,12 @@ end
 local function onPostNewRoom()
     rerollWindow = nil
     roomDamagedBySlot = {}
+    restockMachineState = {}
+    for roomKey, consumedFrame in pairs(diceRoomConsumed) do
+        if consumedFrame ~= -1 then
+            diceRoomConsumed[roomKey] = -1
+        end
+    end
 end
 
 local function onPostGameStarted()
@@ -792,6 +969,7 @@ end
 
 local function onPostUpdate()
     expireStaleWindow()
+    hasActiveRestockMachine(true)
 end
 
 local function unregisterCallbacks(mod)

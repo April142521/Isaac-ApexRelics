@@ -1315,17 +1315,20 @@ function MockIsaac.Reset(profile)
             end
             local out = {}
             for _, item in ipairs(list) do
-                if type(item) == "number" then
-                    out[#out + 1] = {
-                        itemID = item,
-                        initialWeight = 1.0,
-                        weight = 1.0,
-                        decreaseBy = 1.0,
-                        removeOn = 0.1,
-                        isUnlocked = true,
-                    }
-                elseif type(item) == "table" then
-                    out[#out + 1] = item
+                local id = (type(item) == "table") and (item.itemID or item.ItemID) or item
+                if id == nil or not state.poolBlacklist[id] then
+                    if type(item) == "number" then
+                        out[#out + 1] = {
+                            itemID = item,
+                            initialWeight = 1.0,
+                            weight = 1.0,
+                            decreaseBy = 1.0,
+                            removeOn = 0.1,
+                            isUnlocked = true,
+                        }
+                    elseif type(item) == "table" then
+                        out[#out + 1] = item
+                    end
                 end
             end
             return out

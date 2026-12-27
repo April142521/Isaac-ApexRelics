@@ -5,6 +5,8 @@ local Q1_ID = 9002
 local Q2_ID = 9003
 local Q3_A_ID = 9004
 local Q3_B_ID = 9005
+local Q3_C_ID = 9008
+local Q3_D_ID = 9009
 local Q4_ID = 9006
 local QUEST_ID = 9007
 
@@ -63,6 +65,8 @@ local function setupEnv()
     T.RegisterCollectibleConfig(Q2_ID, { Name = "Mock Q2", Quality = 2 })
     T.RegisterCollectibleConfig(Q3_A_ID, { Name = "Mock Q3 A", Quality = 3 })
     T.RegisterCollectibleConfig(Q3_B_ID, { Name = "Mock Q3 B", Quality = 3 })
+    T.RegisterCollectibleConfig(Q3_C_ID, { Name = "Mock Q3 C", Quality = 3 })
+    T.RegisterCollectibleConfig(Q3_D_ID, { Name = "Mock Q3 D", Quality = 3 })
     T.RegisterCollectibleConfig(Q4_ID, { Name = "Mock Q4", Quality = 4 })
     T.RegisterCollectibleConfig(QUEST_ID, { Name = "Mock Quest", Quality = 4, Tags = ItemConfig.TAG_QUEST })
 
@@ -171,11 +175,12 @@ return {
         T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_ETERNAL_D6, CollectibleType.COLLECTIBLE_ETERNAL_D6, rng, player, 0, ActiveSlot.SLOT_PRIMARY, 0)
         assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, p1) == 1, "Eternal D6 should raise floor")
 
-        -- Perthro (MC_USE_CARD fired before Morph)
+        -- Perthro (MC_PRE_USE_CARD -> Morph -> MC_USE_CARD)
         T.AdvanceFrames(1)
         local p2 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(260, 260), { seed = 102 })
-        T.FireCallback(ModCallbacks.MC_USE_CARD, Card.RUNE_PERTHRO, Card.RUNE_PERTHRO, player, 0)
+        T.FireCallback(ModCallbacks.MC_PRE_USE_CARD, Card.RUNE_PERTHRO, Card.RUNE_PERTHRO, player, 0)
         p2:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        T.FireCallback(ModCallbacks.MC_USE_CARD, Card.RUNE_PERTHRO, Card.RUNE_PERTHRO, player, 0)
         assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, p2) == 1, "Perthro should raise floor")
 
         -- Dice Shard (MC_PRE_USE_CARD -> Morph -> MC_USE_CARD)
@@ -353,6 +358,8 @@ return {
             Q2_ID,
             Q3_A_ID,
             Q3_B_ID,
+            Q3_C_ID,
+            Q3_D_ID,
             QUEST_ID,
             env.genesis.itemId,
         })
@@ -452,5 +459,129 @@ return {
         local afterReloadStats = snapshotStats(player)
         assert(data.pedestals["42001"].imprints == 4, "Expected cap to remain enforced after Save & Continue")
         assert(statsEqual(beforeSaveStats, afterReloadStats), "Expected no extra stat gain after Save & Continue beyond cap 4")
+    end,
+
+    test_window_leaks_blocked_for_dice_room_restock_prize_and_empty_use_card = function()
+        local env = setupEnv()
+        local player = env.player
+        local room = Game():GetRoom()
+        local level = Game():GetLevel()
+
+        -- 1) Empty-room MC_PRE_USE_CARD + MC_USE_CARD (and bare MC_USE_CARD) followed by passive cycle must NOT imprint
+        T.FireCallback(ModCallbacks.MC_PRE_USE_CARD, Card.RUNE_PERTHRO, Card.RUNE_PERTHRO, player, 0)
+        T.FireCallback(ModCallbacks.MC_USE_CARD, Card.RUNE_PERTHRO, Card.RUNE_PERTHRO, player, 0)
+        local pCard = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(200, 260), { seed = 2001 })
+        pCard:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q1_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pCard) == 0, "Empty-room pre+use card must not leak into passive morph")
+
+        T.FireCallback(ModCallbacks.MC_USE_CARD, Card.CARD_DICE_SHARD, Card.CARD_DICE_SHARD, player, 0)
+        pCard:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pCard) == 0, "Bare MC_USE_CARD under MC_PRE_USE_CARD profile must not leak")
+
+        -- 2) Restock Machine: triggers only on transition frame into Prize, NOT later frames of Prize
+        T.AdvanceFrames(1)
+        local slotSprite = Sprite()
+        slotSprite:Play("Idle", true)
+        local slot = Game():Spawn(EntityType.ENTITY_SLOT, SlotVariant.SHOP_RESTOCK_MACHINE, Vector(380, 260), Vector(0, 0), nil, 0)
+        slot.GetSprite = function() return slotSprite end
+        local pSlot = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(420, 260), { seed = 2002 })
+
+        slotSprite:Play("Prize", true)
+        pSlot:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q1_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pSlot) == 1, "Initial Prize frame should imprint")
+
+        -- Advance to later frame while animation stays "Prize"
+        T.AdvanceFrames(1)
+        slotSprite:Update()
+        local pSlotNext = (pSlot.SubType == Q0_ID) and Q1_ID or Q0_ID
+        pSlot:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, pSlotNext, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pSlot) == 1, "Later frame of Prize must not trigger passive cycle imprint")
+
+        -- Already mid-Prize machine observed for the first time (frame >= 2) must not trigger
+        local lateSprite = Sprite()
+        lateSprite:Play("Prize", true)
+        lateSprite:SetFrame("Prize", 3)
+        local lateSlot = Game():Spawn(EntityType.ENTITY_SLOT, SlotVariant.SHOP_RESTOCK_MACHINE, Vector(360, 260), Vector(0, 0), nil, 0)
+        lateSlot.GetSprite = function() return lateSprite end
+        T.AdvanceFrames(1)
+        local pLate = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(440, 260), { seed = 2003 })
+        pLate:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pLate) == 0, "Mid-Prize frame >= 2 must not trigger imprint")
+
+        -- 3) Dice Room latches after first trigger frame; standing on center later (or re-entering same frame) must NOT imprint
+        T.AdvanceFrames(1)
+        slotSprite:Play("Idle", true)
+        lateSprite:Play("Idle", true)
+        room:SetType(RoomType.ROOM_DICE)
+        local origDesc = level.GetCurrentRoomDesc
+        level.GetCurrentRoomDesc = function()
+            return { SafeGridIndex = 84, ListIndex = 84, Data = { Type = RoomType.ROOM_DICE, Subtype = 4 } }
+        end
+        player.Position = room:GetCenterPos()
+        local pDice = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q2_ID, Vector(480, 260), { seed = 2004 })
+        pDice:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pDice) == 1, "First Dice Room trigger frame should imprint")
+
+        T.AdvanceFrames(1)
+        pDice:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, (pDice.SubType == Q0_ID) and Q1_ID or Q0_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pDice) == 1, "Passive cycle in already-used Dice Room must not imprint")
+
+        -- Even on the same frame after leaving & re-entering the Dice Room, it stays consumed
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        pDice:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, (pDice.SubType == Q2_ID) and Q1_ID or Q2_ID, true, true, false)
+        assert(env.IsaacRelic._Internal.GetPedestalQualityFloor(player, pDice) == 1, "Re-entered consumed Dice Room must not re-trigger")
+        level.GetCurrentRoomDesc = origDesc
+    end,
+
+    test_floor_replacement_consumes_pool_skips_remove_on_and_owned = function()
+        local env = setupEnv()
+        local player = env.player
+        player:AddCollectible(Q3_C_ID, 0, true)
+
+        T.SetPoolItems(ItemPoolType.POOL_TREASURE, {
+            { itemID = Q4_ID, weight = 0.1, removeOn = 0.1, isUnlocked = true },
+            { itemID = Q3_C_ID, weight = 1.0, removeOn = 0.1, isUnlocked = true },
+            { itemID = Q3_A_ID, weight = 1.0, removeOn = 0.1, isUnlocked = true },
+            { itemID = Q3_B_ID, weight = 1.0, removeOn = 0.1, isUnlocked = true },
+        })
+
+        local p = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, Q1_ID, Vector(320, 260), { seed = 31001 })
+        local picks = {}
+        for i = 1, 2 do
+            d6Reroll(player, p, CollectibleType.COLLECTIBLE_BREAKFAST)
+            picks[i] = p.SubType
+            assert(picks[i] ~= Q4_ID, "Entry with weight <= removeOn must be skipped")
+            assert(picks[i] ~= Q3_C_ID, "Already-owned item must be skipped when unowned items exist")
+        end
+        assert(picks[1] ~= picks[2], "Two consecutive Q3/Q4-floor rerolls must not return the same pool item twice")
+        assert((picks[1] == Q3_A_ID and picks[2] == Q3_B_ID) or (picks[1] == Q3_B_ID and picks[2] == Q3_A_ID),
+            "Expected both distinct unowned Q3 items to be picked once each")
+    end,
+
+    test_cache_firedelay_improves_above_30_tps_and_clamps_at_minus_0_75 = function()
+        local env = setupEnv()
+        local player = env.player
+        local data = env.SaveManager.GetRelicData(player, "isaac")
+        data.stats = { damage = 0, firedelay = 0.5, luck = 0, speed = 0 }
+
+        -- Incoming MaxFireDelay = -0.4 (50 TPS): must decrease toward -0.75, never clamp up to 0.0
+        player.MaxFireDelay = -0.4
+        player:AddCacheFlags(CacheFlag.CACHE_FIREDELAY)
+        player:EvaluateItems()
+        assert(player.MaxFireDelay < -0.4, "Expected MaxFireDelay to decrease below -0.4, got " .. tostring(player.MaxFireDelay))
+        assert(player.MaxFireDelay >= -0.75, "Expected MaxFireDelay clamped at >= -0.75, got " .. tostring(player.MaxFireDelay))
+
+        -- Extreme bonus must clamp cleanly at -0.75 (120 TPS)
+        data.stats.firedelay = 500
+        player.MaxFireDelay = -0.4
+        player:AddCacheFlags(CacheFlag.CACHE_FIREDELAY)
+        player:EvaluateItems()
+        assert(math.abs(player.MaxFireDelay - (-0.75)) < 1e-6, "Expected MaxFireDelay clamped at -0.75, got " .. tostring(player.MaxFireDelay))
+
+        -- Already beyond -0.75 (e.g. modded -0.8) must never be raised
+        player.MaxFireDelay = -0.8
+        player:AddCacheFlags(CacheFlag.CACHE_FIREDELAY)
+        player:EvaluateItems()
+        assert(player.MaxFireDelay == -0.8, "Expected MaxFireDelay never raised above incoming -0.8, got " .. tostring(player.MaxFireDelay))
     end,
 }
