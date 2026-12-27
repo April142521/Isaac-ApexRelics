@@ -381,4 +381,70 @@ return {
         local dmgAfter = evalDamage(player)
         assert(math.abs(dmgAfter - dmgBefore) < 1e-6, "Expected identical CACHE_DAMAGE bonus after Save & Continue")
     end,
+
+    test_bone_hearts_effective_max_for_pickups_and_overheal = function()
+        -- 3 full red containers + 1 EMPTY bone heart (hearts=6, maxHearts=6, boneHearts=1 -> effectiveMax=8)
+        local env = setupEnv({ hearts = 6, maxHearts = 6, boneHearts = 1 })
+        local player = env.player
+        local data = env.SaveManager.GetRelicData(player, "magdalene")
+
+        assert(player:GetEffectiveMaxHearts() == 8, "Expected effective max hearts == 8 (6 red + 2 bone)")
+        local groundHeart = T.SpawnPickup(PickupVariant.PICKUP_HEART, HeartSubType.HEART_FULL, player.Position)
+        local resEmpty = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, groundHeart.Variant, groundHeart, player, false)
+        assert(resEmpty == nil and groundHeart:Exists(), "Expected ground red heart NOT stolen while bone heart is empty")
+        assert((data.overflowStacks or 0) == 0 and (data.overflowHalfHearts or 0) == 0, "Expected 0 overflow with empty bone heart")
+
+        -- 3 full red containers + 1 FULL bone heart (hearts=8, maxHearts=6, boneHearts=1 -> effectiveMax=8)
+        player:AddHearts(2)
+        assert(player:GetHearts() == 8, "Expected full bone heart to fill player to 8/8")
+        useYumHeart(player)
+        assert(data.overflowStacks == 1 and data.overflowHalfHearts == 0,
+            "Expected Yum Heart at 8/8 (with bone heart) to overflow exactly +2 half-hearts (+1 stack, not +2), got stacks="
+            .. tostring(data.overflowStacks) .. " rem=" .. tostring(data.overflowHalfHearts))
+
+        -- Ground red heart now converts cleanly at 8/8
+        local groundHeartFull = T.SpawnPickup(PickupVariant.PICKUP_HEART, HeartSubType.HEART_FULL, player.Position)
+        local resFull = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, groundHeartFull.Variant, groundHeartFull, player, false)
+        assert(resFull == false and not groundHeartFull:Exists(), "Expected ground red heart consumed when red + bone hearts are full")
+        assert(data.overflowStacks == 2 and data.overflowHalfHearts == 0, "Expected +1 stack from HEART_FULL at 8/8")
+
+        -- Fallback path without GetEffectiveMaxHearts still honors GetMaxHearts + GetBoneHearts * 2
+        local savedEff = EntityPlayer.GetEffectiveMaxHearts
+        EntityPlayer.GetEffectiveMaxHearts = nil
+        player._hearts = 6
+        local groundHeartFallback = T.SpawnPickup(PickupVariant.PICKUP_HEART, HeartSubType.HEART_FULL, player.Position)
+        local resFallback = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, groundHeartFallback.Variant, groundHeartFallback, player, false)
+        EntityPlayer.GetEffectiveMaxHearts = savedEff
+        assert(resFallback == nil and groundHeartFallback:Exists(), "Expected fallback bone-heart calculation to block steal when empty")
+    end,
+
+    test_missing_or_stale_pre_heal_snapshot_fabricates_zero_overflow_but_bursts = function()
+        local env = setupEnv({ hearts = 6, maxHearts = 6 })
+        local player = env.player
+        local data = env.SaveManager.GetRelicData(player, "magdalene")
+        local enemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(560, 380), 500)
+
+        -- Direct MC_USE_ITEM(YUM_HEART) with no preceding MC_PRE_USE_ITEM
+        local rng = player:GetCollectibleRNG(CollectibleType.COLLECTIBLE_YUM_HEART)
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_YUM_HEART, CollectibleType.COLLECTIBLE_YUM_HEART, rng, player, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        assert((data.overflowStacks or 0) == 0 and (data.overflowHalfHearts or 0) == 0,
+            "Missing pre-heal snapshot for Yum Heart must fabricate 0 overflow")
+        assert(enemy.HitPoints < 500, "Expected Crimson Burst to still trigger on Yum Heart without pre-heal snapshot")
+
+        -- Direct MC_USE_CARD(CARD_SUN) with no preceding MC_PRE_USE_CARD
+        enemy.HitPoints = 500
+        T.FireCallback(ModCallbacks.MC_USE_CARD, Card.CARD_SUN, Card.CARD_SUN, player, 0)
+        assert((data.overflowStacks or 0) == 0 and (data.overflowHalfHearts or 0) == 0,
+            "Missing pre-heal snapshot for The Sun must fabricate 0 overflow")
+        assert(enemy.HitPoints < 500, "Expected Crimson Burst to still trigger on The Sun without pre-heal snapshot")
+
+        -- Stale MC_PRE_USE_ITEM snapshot from previous frame must fabricate 0 overflow
+        enemy.HitPoints = 500
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_YUM_HEART, CollectibleType.COLLECTIBLE_YUM_HEART, rng, player, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_YUM_HEART, CollectibleType.COLLECTIBLE_YUM_HEART, rng, player, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        assert((data.overflowStacks or 0) == 0 and (data.overflowHalfHearts or 0) == 0,
+            "Stale pre-heal snapshot from previous frame must fabricate 0 overflow")
+        assert(enemy.HitPoints < 500, "Expected Crimson Burst to still trigger with stale snapshot")
+    end,
 }

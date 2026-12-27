@@ -538,20 +538,42 @@ local function resolveRedHeartAmount(player, subType)
 end
 
 local function readHeartsPair(player)
-    if not player or type(player.GetHearts) ~= "function" or type(player.GetMaxHearts) ~= "function" then
+    if not player or type(player.GetHearts) ~= "function" then
         return 0, 0
     end
     local okH, hearts = pcall(player.GetHearts, player)
-    local okM, maxHearts = pcall(player.GetMaxHearts, player)
-    if not okH or not okM then
+    if not okH then
         return 0, 0
     end
-    return sanitizeNonNegInt(hearts), sanitizeNonNegInt(maxHearts)
+    local effMax = 0
+    if type(player.GetEffectiveMaxHearts) == "function" then
+        local okE, val = pcall(player.GetEffectiveMaxHearts, player)
+        if okE then
+            effMax = sanitizeNonNegInt(val)
+        end
+    else
+        local maxHearts = 0
+        local boneHearts = 0
+        if type(player.GetMaxHearts) == "function" then
+            local okM, m = pcall(player.GetMaxHearts, player)
+            if okM then
+                maxHearts = sanitizeNonNegInt(m)
+            end
+        end
+        if type(player.GetBoneHearts) == "function" then
+            local okB, b = pcall(player.GetBoneHearts, player)
+            if okB then
+                boneHearts = sanitizeNonNegInt(b)
+            end
+        end
+        effMax = maxHearts + boneHearts * 2
+    end
+    return sanitizeNonNegInt(hearts), effMax
 end
 
 local function isRedHealthFull(player)
-    local hearts, maxHearts = readHeartsPair(player)
-    return maxHearts > 0 and hearts >= maxHearts
+    local hearts, effectiveMaxHearts = readHeartsPair(player)
+    return effectiveMaxHearts > 0 and hearts >= effectiveMaxHearts
 end
 
 local function capturePreHeal(store, player, id)
@@ -581,17 +603,11 @@ local function resolvePreHealAndApply(store, player, id, healFn)
         store[snapKey] = nil
     end
 
-    local preHearts, maxHearts
-    if snap and snap.frame == getFrameCount() then
-        preHearts = snap.preHearts
-        maxHearts = snap.maxHearts
-    else
-        preHearts, maxHearts = readHeartsPair(player)
-    end
-
-    if maxHearts > 0 then
-        local nominalHeal = sanitizeNonNegInt(healFn(preHearts, maxHearts))
-        local overflow = math.max(0, (preHearts + nominalHeal) - maxHearts)
+    -- Only compute overflow from a matching same-frame pre-heal snapshot;
+    -- reading current HP without one would see post-heal HP and fabricate overflow.
+    if snap and snap.frame == getFrameCount() and snap.maxHearts > 0 then
+        local nominalHeal = sanitizeNonNegInt(healFn(snap.preHearts, snap.maxHearts))
+        local overflow = math.max(0, (snap.preHearts + nominalHeal) - snap.maxHearts)
         if overflow > 0 then
             AddOverflowHalfHearts(player, overflow)
         end

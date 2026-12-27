@@ -1103,7 +1103,8 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetDropRNG() return self._dropRng end
     function EntityPlayerMT:GetHearts() return self._hearts end
     function EntityPlayerMT:GetMaxHearts() return self._maxHearts end
-    function EntityPlayerMT:AddHearts(n) self._hearts = math.max(0, math.min(self._maxHearts, self._hearts + n)) end
+    function EntityPlayerMT:GetEffectiveMaxHearts() return self._maxHearts + (self._boneHearts or 0) * 2 end
+    function EntityPlayerMT:AddHearts(n) self._hearts = math.max(0, math.min(self:GetEffectiveMaxHearts(), self._hearts + n)) end
     function EntityPlayerMT:AddMaxHearts(n)
         self._maxHearts = math.max(0, self._maxHearts + n)
         if self._hearts > self._maxHearts then self._hearts = self._maxHearts end
@@ -1134,7 +1135,7 @@ function MockIsaac.Reset(profile)
             end
         end
     end
-    function EntityPlayerMT:CanPickRedHearts() return self._hearts < self._maxHearts end
+    function EntityPlayerMT:CanPickRedHearts() return self._hearts < self:GetEffectiveMaxHearts() end
     function EntityPlayerMT:CanPickSoulHearts() return (self._maxHearts + self._soulHearts + (self._boneHearts or 0) * 2) < 24 end
     function EntityPlayerMT:Exists() return not self._removed end
     function EntityPlayerMT:GetActiveItem(slot) return self._activeItems[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
