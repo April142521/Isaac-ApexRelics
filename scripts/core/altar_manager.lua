@@ -7,7 +7,10 @@ local PoolManager = require("scripts.core.pool_manager")
 
 local AltarManager = {}
 
-local MOM_BOSS_ID = 6
+local MOM_BOSS_IDS = {
+    [6] = true,  -- BossType.MOM (Depths II / Necropolis II / Dank Depths II)
+    [89] = true, -- BossType.MAUS_MOM / MOM_MAUSOLEUM (Mausoleum II / Gehenna II)
+}
 local MIN_PASSIVES_FOR_SACRIFICE = 2
 local WEALTH_COIN_COST = 30
 local HEART_COST_HALF_HEARTS = 2
@@ -540,7 +543,7 @@ function AltarManager.IsMomBossRoom()
 
     if type(room.GetBossID) == "function" then
         local bossId = room:GetBossID()
-        if type(bossId) == "number" and bossId ~= 0 and bossId ~= MOM_BOSS_ID then
+        if type(bossId) == "number" and bossId ~= 0 and not MOM_BOSS_IDS[bossId] then
             return false
         end
     end

@@ -87,10 +87,22 @@ return {
         setMomRoom(LevelStage.STAGE3_1, StageType.STAGETYPE_ORIGINAL, RoomType.ROOM_BOSS, 6, 0)
         assert(AltarManager.IsMomBossRoom() == false)
 
-        -- Mom's Heart (bossId 8) or Womb II (STAGE4_2) -> false
+        -- Mausoleum II / Gehenna II Mom (BossType.MAUS_MOM = 89) and XL Mausoleum Mom -> true
+        setMomRoom(LevelStage.STAGE3_2, StageType.STAGETYPE_REPENTANCE, RoomType.ROOM_BOSS, 89, 0)
+        assert(AltarManager.IsMomBossRoom() == true)
+        setMomRoom(LevelStage.STAGE3_2, StageType.STAGETYPE_REPENTANCE_B, RoomType.ROOM_BOSS, 89, 0)
+        assert(AltarManager.IsMomBossRoom() == true)
+        setMomRoom(LevelStage.STAGE3_1, StageType.STAGETYPE_REPENTANCE, RoomType.ROOM_BOSS, 89, LevelCurse.CURSE_OF_LABYRINTH)
+        assert(AltarManager.IsMomBossRoom() == true)
+
+        -- Mom's Heart (bossId 8), Mausoleum Mom's Heart (bossId 90), or Womb II (STAGE4_2) -> false
         setMomRoom(LevelStage.STAGE3_2, StageType.STAGETYPE_ORIGINAL, RoomType.ROOM_BOSS, 8, 0)
         assert(AltarManager.IsMomBossRoom() == false)
+        setMomRoom(LevelStage.STAGE3_2, StageType.STAGETYPE_REPENTANCE, RoomType.ROOM_BOSS, 90, 0)
+        assert(AltarManager.IsMomBossRoom() == false)
         setMomRoom(LevelStage.STAGE4_2, StageType.STAGETYPE_ORIGINAL, RoomType.ROOM_BOSS, 8, 0)
+        assert(AltarManager.IsMomBossRoom() == false)
+        setMomRoom(LevelStage.STAGE4_2, StageType.STAGETYPE_REPENTANCE, RoomType.ROOM_BOSS, 90, 0)
         assert(AltarManager.IsMomBossRoom() == false)
 
         -- Non-boss rooms -> false
