@@ -609,6 +609,16 @@ local function installEnums(profile)
         COLLECTIBLE_D4 = 284,
         COLLECTIBLE_HOLY_MANTLE = 313,
         COLLECTIBLE_GODHEAD = 331,
+        COLLECTIBLE_POLAROID = 327,
+        COLLECTIBLE_NEGATIVE = 328,
+        COLLECTIBLE_KEY_PIECE_1 = 238,
+        COLLECTIBLE_KEY_PIECE_2 = 239,
+        COLLECTIBLE_BROKEN_SHOVEL_1 = 550,
+        COLLECTIBLE_BROKEN_SHOVEL_2 = 551,
+        COLLECTIBLE_KNIFE_PIECE_1 = 626,
+        COLLECTIBLE_KNIFE_PIECE_2 = 627,
+        COLLECTIBLE_DOGMA = 633,
+        COLLECTIBLE_DADS_NOTE = 668,
         COLLECTIBLE_BOX_OF_FRIENDS = 357,
         COLLECTIBLE_CHAOS = 402,
         COLLECTIBLE_GLOWING_HOUR_GLASS = 422,
@@ -724,6 +734,18 @@ local function installEnums(profile)
         STAGETYPE_AFTERBIRTH = 2,
         STAGETYPE_REPENTANCE = 4,
         STAGETYPE_REPENTANCE_B = 5,
+    }
+
+    _G.LevelCurse = {
+        CURSE_NONE = 0,
+        CURSE_OF_DARKNESS = 1 << 0,
+        CURSE_OF_LABYRINTH = 1 << 1,
+        CURSE_OF_THE_LOST = 1 << 2,
+        CURSE_OF_THE_UNKNOWN = 1 << 3,
+        CURSE_OF_CURSED = 1 << 4,
+        CURSE_OF_MAZE = 1 << 5,
+        CURSE_OF_BLIND = 1 << 6,
+        CURSE_OF_GIANT = 1 << 7,
     }
 
     _G.RoomType = {
@@ -939,6 +961,8 @@ function MockIsaac.Reset(profile)
         roomIndex = 84,
         stage = LevelStage.STAGE1_1,
         stageType = StageType.STAGETYPE_ORIGINAL,
+        curses = 0,
+        doors = {},
         dimension = 0,
         greedMode = false,
         difficulty = 0,
@@ -1060,6 +1084,8 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:AddSoulHearts(n) self._soulHearts = math.max(0, self._soulHearts + n) end
     function EntityPlayerMT:GetBoneHearts() return self._boneHearts end
     function EntityPlayerMT:AddBoneHearts(n) self._boneHearts = math.max(0, self._boneHearts + n) end
+    function EntityPlayerMT:GetBlackHearts() return self._blackHeartsMask or 0 end
+    function EntityPlayerMT:GetEternalHearts() return self._eternalHearts or 0 end
     function EntityPlayerMT:GetNumCoins() return self._coins end
     function EntityPlayerMT:AddCoins(n) self._coins = math.max(0, math.min(self._maxCoins, self._coins + n)) end
     function EntityPlayerMT:GetNumBombs() return self._bombs end
@@ -1254,10 +1280,19 @@ function MockIsaac.Reset(profile)
         GetSpawnSeed = function() return 4243 end,
         GetFrameCount = function() return state.frameCount end,
         GetCenterPos = function() return VectorCtor(320, 280) end,
+        GetTopLeftPos = function() return VectorCtor(60, 140) end,
+        GetBottomRightPos = function() return VectorCtor(580, 420) end,
+        GetDoor = function(_, slot) return state.doors[slot] end,
         FindFreePickupSpawnPosition = function(_, pos) return VectorCtor(pos.X, pos.Y) end,
         GetGridSize = function() return 135 end,
         GetGridWidth = function() return 15 end,
         GetGridHeight = function() return 9 end,
+        GetGridPosition = function(_, idx)
+            local w = 15
+            local col = idx % w
+            local row = math.floor(idx / w)
+            return VectorCtor(40 + col * 40, 120 + row * 40)
+        end,
         GetGridEntity = function() return nil end,
         SpawnGridEntity = function() return true end,
         GetEntities = function() return state.entities end,
@@ -1279,9 +1314,15 @@ function MockIsaac.Reset(profile)
         GetAbsoluteStageName = function() return "Stage " .. tostring(state.stage) end,
         GetDimension = function() return state.dimension end,
         IsAscent = function() return false end,
-        GetCurses = function() return 0 end,
-        AddCurse = function() end,
-        RemoveCurses = function() end,
+        GetCurses = function() return state.curses end,
+        AddCurse = function(_, curse) state.curses = state.curses | (curse or 0) end,
+        RemoveCurses = function(_, curses)
+            if curses == nil then
+                state.curses = 0
+            else
+                state.curses = state.curses & (~curses)
+            end
+        end,
     }
     _G.Level = levelObj
 
@@ -1482,6 +1523,38 @@ end
 
 function MockIsaac.SetDimension(dim)
     state.dimension = dim or 0
+end
+
+function MockIsaac.SetCurses(mask)
+    state.curses = mask or 0
+end
+
+function MockIsaac.SetDoor(slot, pos)
+    if pos == nil then
+        state.doors[slot] = nil
+    else
+        state.doors[slot] = { Slot = slot, Position = pos }
+    end
+end
+
+function MockIsaac.RegisterCollectibleConfig(id, cfg)
+    local tags = cfg.Tags or 0
+    local entry = {
+        ID = id,
+        Type = cfg.Type ~= nil and cfg.Type or ItemType.ITEM_PASSIVE,
+        Name = cfg.Name or ("Item " .. tostring(id)),
+        Description = cfg.Description or "",
+        Quality = cfg.Quality or 0,
+        Tags = tags,
+        HasTags = function(self, mask)
+            return (self.Tags & mask) == mask
+        end,
+        IsCollectible = function()
+            return true
+        end,
+    }
+    state.itemsById[id] = entry
+    return entry
 end
 
 function MockIsaac.CreatePlayer(playerType, opts)
