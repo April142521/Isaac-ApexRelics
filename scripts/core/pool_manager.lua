@@ -21,12 +21,14 @@ local recentPoolBySeed = {}
 local lastValidPool = nil
 local lastValidPoolFrame = nil
 local ignoredItemDepth = 0
-local ignoredItemFrame = nil
+local ignoredItemFrame = -1
 local isMirroring = false
+local isAscending = false
 
 local flipDepth = 0
-local flipFrame = nil
+local flipFrame = -1
 local flipQ5Snapshot = nil
+local removedHashes = {}
 
 local dcInjectedSlots = {}
 
@@ -62,11 +64,13 @@ local function resetRuntimeCaches()
     lastValidPool = nil
     lastValidPoolFrame = nil
     ignoredItemDepth = 0
-    ignoredItemFrame = nil
+    ignoredItemFrame = -1
     isMirroring = false
+    isAscending = false
     flipDepth = 0
-    flipFrame = nil
+    flipFrame = -1
     flipQ5Snapshot = nil
+    removedHashes = {}
     dcInjectedSlots = {}
 end
 
@@ -189,21 +193,103 @@ local function poolInList(pools, poolType)
     return false
 end
 
+local function getEntityKey(entity)
+    if entity == nil then
+        return nil
+    end
+    if type(GetPtrHash) == "function" then
+        local ok, hash = pcall(GetPtrHash, entity)
+        if ok and hash ~= nil then
+            return "h:" .. tostring(hash)
+        end
+    end
+    local okIdx, idx = pcall(function()
+        return entity.Index
+    end)
+    if okIdx and type(idx) == "number" then
+        return "i:" .. tostring(idx)
+    end
+    return tostring(entity)
+end
+
+local function isEntityAlive(entity)
+    if entity == nil then
+        return false
+    end
+    local key = getEntityKey(entity)
+    if key ~= nil and removedHashes[key] then
+        return false
+    end
+    if type(entity.Exists) == "function" then
+        local ok, exists = pcall(entity.Exists, entity)
+        if ok then
+            return exists == true
+        end
+    end
+    return true
+end
+
+local function safeRemoveEntity(entity)
+    if not entity then
+        return
+    end
+    local key = getEntityKey(entity)
+    if key ~= nil then
+        removedHashes[key] = true
+    end
+    if type(entity.Remove) == "function" then
+        entity:Remove()
+    end
+end
+
+local function isEligiblePedestal(pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return false
+    end
+    if type(pickup.SubType) ~= "number" or pickup.SubType <= 0 then
+        return false
+    end
+    if pickup.Touched == true then
+        return false
+    end
+    if Registry.IsApexRelic(pickup.SubType) or isQuestItem(pickup.SubType) then
+        return false
+    end
+    local existingData = getPickupData(pickup)
+    if existingData and (existingData.ApexOwnerSlotKey ~= nil or existingData.ApexIsQ5 == true or existingData.ApexDeathCertificate == true) then
+        return false
+    end
+    return true
+end
+
 local function isIgnoredActiveContext()
+    local frame = getFrameCount()
     if ignoredItemDepth > 0 then
+        if ignoredItemFrame ~= frame then
+            ignoredItemDepth = 0
+            ignoredItemFrame = -1
+            return false
+        end
         return true
     end
-    if ignoredItemFrame ~= nil and ignoredItemFrame == getFrameCount() then
+    if ignoredItemFrame == frame then
         return true
     end
     return false
 end
 
 local function isFlipActive()
+    local frame = getFrameCount()
     if flipDepth > 0 then
+        if flipFrame ~= frame then
+            flipDepth = 0
+            flipFrame = -1
+            flipQ5Snapshot = nil
+            return false
+        end
         return true
     end
-    if flipFrame ~= nil and flipFrame == getFrameCount() then
+    if flipFrame == frame then
         return true
     end
     return false
@@ -269,11 +355,14 @@ local function captureQ5Snapshot()
     local q5Count = 0
     local nonQ5Count = 0
     for _, p in ipairs(getCollectiblePedestals()) do
-        if p and not p._removed and type(p.SubType) == "number" and p.SubType > 0 then
+        if isEntityAlive(p) and type(p.SubType) == "number" and p.SubType > 0 then
             if isApexPedestal(p) then
-                origSet[p] = true
+                local key = getEntityKey(p)
+                if key ~= nil then
+                    origSet[key] = true
+                end
                 records[#records + 1] = {
-                    pickup = p,
+                    key = key,
                     pos = p.Position,
                     subType = p.SubType,
                 }
@@ -292,7 +381,8 @@ local function captureQ5Snapshot()
 end
 
 local function matchesSnapshotGhost(pickup, snapshot)
-    if not snapshot or snapshot.origSet[pickup] then
+    local key = getEntityKey(pickup)
+    if not snapshot or (key ~= nil and snapshot.origSet[key]) then
         return false
     end
     if Registry.IsApexRelic(pickup.SubType) then
@@ -310,10 +400,8 @@ local function removeDuplicateQ5Pedestals(snapshot)
     local pedestals = getCollectiblePedestals()
     if snapshot then
         for _, p in ipairs(pedestals) do
-            if p and not p._removed and matchesSnapshotGhost(p, snapshot) then
-                if type(p.Remove) == "function" then
-                    p:Remove()
-                end
+            if isEntityAlive(p) and matchesSnapshotGhost(p, snapshot) then
+                safeRemoveEntity(p)
             end
         end
         return
@@ -321,29 +409,24 @@ local function removeDuplicateQ5Pedestals(snapshot)
 
     -- Fallback deduplication when MC_USE_ITEM(FLIP) fires without MC_PRE_USE_ITEM
     local keptByItem = {}
-    local keptRecords = {}
     for _, p in ipairs(pedestals) do
-        if p and not p._removed and type(p.SubType) == "number" and p.SubType > 0 then
+        if isEntityAlive(p) and type(p.SubType) == "number" and p.SubType > 0 then
             if Registry.IsApexRelic(p.SubType) then
+                local key = getEntityKey(p)
                 local existing = keptByItem[p.SubType]
-                if existing then
-                    local existingData = getPickupData(existing)
+                if existing and existing.key ~= key then
+                    local existingData = getPickupData(existing.entity)
                     local currData = getPickupData(p)
                     local keepCurrent = (existingData == nil or existingData.ApexIsQ5 ~= true)
                         and (currData ~= nil and currData.ApexIsQ5 == true)
                     if keepCurrent then
-                        if type(existing.Remove) == "function" then
-                            existing:Remove()
-                        end
-                        keptByItem[p.SubType] = p
+                        safeRemoveEntity(existing.entity)
+                        keptByItem[p.SubType] = { entity = p, key = key }
                     else
-                        if type(p.Remove) == "function" then
-                            p:Remove()
-                        end
+                        safeRemoveEntity(p)
                     end
-                else
-                    keptByItem[p.SubType] = p
-                    keptRecords[#keptRecords + 1] = p
+                elseif not existing then
+                    keptByItem[p.SubType] = { entity = p, key = key }
                 end
             end
         end
@@ -351,12 +434,11 @@ local function removeDuplicateQ5Pedestals(snapshot)
 
     -- Also catch non-relic ghost pedestals overlapping a kept Q5 pedestal position
     for _, p in ipairs(pedestals) do
-        if p and not p._removed and not Registry.IsApexRelic(p.SubType) then
-            for _, kept in ipairs(keptRecords) do
-                if p ~= kept and not kept._removed and distSquared(p.Position, kept.Position) <= 16 then
-                    if type(p.Remove) == "function" then
-                        p:Remove()
-                    end
+        if isEntityAlive(p) and not Registry.IsApexRelic(p.SubType) then
+            local pKey = getEntityKey(p)
+            for _, kept in pairs(keptByItem) do
+                if pKey ~= kept.key and isEntityAlive(kept.entity) and distSquared(p.Position, kept.entity.Position) <= 16 then
+                    safeRemoveEntity(p)
                     break
                 end
             end
@@ -374,6 +456,11 @@ end
 
 local function onPreUseItem(_, itemId)
     if isIgnoredActiveItem(itemId) then
+        local frame = getFrameCount()
+        if ignoredItemFrame ~= frame then
+            ignoredItemDepth = 0
+            ignoredItemFrame = frame
+        end
         ignoredItemDepth = ignoredItemDepth + 1
         lastValidPool = nil
         lastValidPoolFrame = nil
@@ -381,51 +468,75 @@ local function onPreUseItem(_, itemId)
     end
     if CollectibleType ~= nil and itemId == CollectibleType.COLLECTIBLE_FLIP then
         local snapshot = captureQ5Snapshot()
-        if snapshot.q5Count > 0 and snapshot.nonQ5Count == 0 then
-            flipQ5Snapshot = snapshot
-            return true
-        end
         if snapshot.q5Count > 0 then
             flipQ5Snapshot = snapshot
+            flipFrame = getFrameCount()
             flipDepth = flipDepth + 1
+        else
+            flipQ5Snapshot = nil
+            flipDepth = 0
+            flipFrame = -1
         end
+        -- Never return true here: cancelling Flip drains charges and blocks T. Lazarus form switching.
+        return nil
     end
     return nil
 end
 
 local function onUseItem(_, itemId)
     if isIgnoredActiveItem(itemId) then
-        if ignoredItemDepth > 0 then
+        local frame = getFrameCount()
+        if ignoredItemFrame == frame and ignoredItemDepth > 0 then
             ignoredItemDepth = ignoredItemDepth - 1
+            if ignoredItemDepth == 0 then
+                ignoredItemFrame = -1
+            end
         else
-            ignoredItemFrame = getFrameCount()
+            ignoredItemDepth = 0
+            ignoredItemFrame = frame
         end
         lastValidPool = nil
         lastValidPoolFrame = nil
         return nil
     end
     if CollectibleType ~= nil and itemId == CollectibleType.COLLECTIBLE_FLIP then
-        local hadDepth = flipDepth > 0
+        local frame = getFrameCount()
+        local hadDepth = (flipFrame == frame and flipDepth > 0)
         if hadDepth then
             flipDepth = flipDepth - 1
         else
-            flipFrame = getFrameCount()
+            flipDepth = 0
+            flipFrame = frame
         end
         removeDuplicateQ5Pedestals(flipQ5Snapshot)
         if flipDepth == 0 and hadDepth then
             flipQ5Snapshot = nil
+            flipFrame = -1
         end
     end
     return nil
+end
+
+local function pruneStalePools(currentFrame)
+    for seed, entry in pairs(recentPoolBySeed) do
+        if type(entry) ~= "table" or type(entry.frame) ~= "number" or (currentFrame - entry.frame) > 1 then
+            recentPoolBySeed[seed] = nil
+        end
+    end
+    if lastValidPoolFrame ~= nil and (currentFrame - lastValidPoolFrame) > 1 then
+        lastValidPool = nil
+        lastValidPoolFrame = nil
+    end
 end
 
 local function onPostGetCollectible(_, selectedCollectible, poolType, decrease, seed)
     if Registry.IsApexRelic(selectedCollectible) then
         return PoolManager.SanitizeMorph(nil, selectedCollectible)
     end
+    local frame = getFrameCount()
+    pruneStalePools(frame)
     -- NEVER consume SaveManager.MarkRelicSpawned here; only cache non-probe decrease=true pool context.
     if decrease == true and not isIgnoredActiveContext() and type(poolType) == "number" and poolType >= 0 then
-        local frame = getFrameCount()
         if type(seed) == "number" then
             recentPoolBySeed[seed] = {
                 poolType = poolType,
@@ -434,11 +545,17 @@ local function onPostGetCollectible(_, selectedCollectible, poolType, decrease, 
         end
         lastValidPool = poolType
         lastValidPoolFrame = frame
+    else
+        -- Probe or ignored active draws must clear unanchored fallback pool context.
+        lastValidPool = nil
+        lastValidPoolFrame = nil
     end
     return nil
 end
 
 local function consumeCachedPoolForPickup(pickup)
+    local frame = getFrameCount()
+    pruneStalePools(frame)
     local seed = pickup.InitSeed
     if type(seed) == "number" and recentPoolBySeed[seed] ~= nil then
         local entry = recentPoolBySeed[seed]
@@ -449,7 +566,7 @@ local function consumeCachedPoolForPickup(pickup)
         end
         return entry.poolType
     end
-    if lastValidPool ~= nil and lastValidPoolFrame == getFrameCount() and not isIgnoredActiveContext() then
+    if lastValidPool ~= nil and lastValidPoolFrame == frame and not isIgnoredActiveContext() then
         local pool = lastValidPool
         lastValidPool = nil
         lastValidPoolFrame = nil
@@ -465,19 +582,21 @@ local function onPostPickupInit(_, pickup)
     if isFlipActive() then
         if flipQ5Snapshot then
             if matchesSnapshotGhost(pickup, flipQ5Snapshot) then
-                if type(pickup.Remove) == "function" then
-                    pickup:Remove()
-                end
+                safeRemoveEntity(pickup)
                 return
             end
         elseif Registry.IsApexRelic(pickup.SubType) then
             removeDuplicateQ5Pedestals(nil)
-            if pickup._removed then
+            if not isEntityAlive(pickup) then
                 return
             end
         end
     end
     if isGreedMode() or getDimension() == getDeathCertDimension() then
+        return
+    end
+    -- Check pedestal eligibility BEFORE consuming cached pool context so empty/touched/quest pedestals don't steal pools.
+    if not isEligiblePedestal(pickup) then
         return
     end
     local cachedPool = consumeCachedPoolForPickup(pickup)
@@ -488,7 +607,8 @@ local function onPostPickupInit(_, pickup)
 end
 
 local function onPrePickupMorph(_, pickup, eType, variant, subType, keepPrice, keepSeed, ignoreModifiers)
-    if ignoreModifiers == true then
+    -- Only bypass sanitization for PoolManager's own guarded ascension morph, never arbitrary ignoreModifiers=true calls.
+    if isAscending then
         return nil
     end
     if isApexPedestal(pickup) and subType ~= pickup.SubType then
@@ -615,9 +735,12 @@ local function onPostNewRoom()
     recentPoolBySeed = {}
     lastValidPool = nil
     lastValidPoolFrame = nil
+    ignoredItemDepth = 0
+    ignoredItemFrame = -1
     flipDepth = 0
-    flipFrame = nil
+    flipFrame = -1
     flipQ5Snapshot = nil
+    removedHashes = {}
     if getDimension() == getDeathCertDimension() then
         PoolManager.TryInjectDeathCertificate()
     else
@@ -701,20 +824,7 @@ function PoolManager.TryAscendPickup(pickup, poolType)
     if isGreedMode() or getDimension() == getDeathCertDimension() then
         return false
     end
-    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
-        return false
-    end
-    if type(pickup.SubType) ~= "number" or pickup.SubType <= 0 then
-        return false
-    end
-    if pickup.Touched == true then
-        return false
-    end
-    if Registry.IsApexRelic(pickup.SubType) or isQuestItem(pickup.SubType) then
-        return false
-    end
-    local existingData = getPickupData(pickup)
-    if existingData and (existingData.ApexOwnerSlotKey ~= nil or existingData.ApexIsQ5 == true or existingData.ApexDeathCertificate == true) then
+    if not isEligiblePedestal(pickup) then
         return false
     end
 
@@ -764,7 +874,16 @@ function PoolManager.TryAscendPickup(pickup, poolType)
         if rng:RandomFloat() < chance then
             local morphed = true
             if type(pickup.Morph) == "function" then
-                morphed = pickup:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, cand.relicDef.itemId, true, true, true)
+                isAscending = true
+                local ok, res = pcall(pickup.Morph, pickup, EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, cand.relicDef.itemId, true, true, true)
+                isAscending = false
+                if not ok then
+                    if Isaac ~= nil and type(Isaac.DebugString) == "function" then
+                        Isaac.DebugString("[ApexRelics] PoolManager ascend morph failed: " .. tostring(res))
+                    end
+                    return false
+                end
+                morphed = res
             else
                 pickup.SubType = cand.relicDef.itemId
             end

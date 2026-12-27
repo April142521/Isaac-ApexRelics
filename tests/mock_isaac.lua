@@ -1103,6 +1103,7 @@ function MockIsaac.Reset(profile)
     function EntityPickupMT:GetData() return self._data end
     function EntityPickupMT:GetSprite() return self._sprite end
     function EntityPickupMT:ToPickup() return self end
+    function EntityPickupMT:Exists() return not self._removed end
     function EntityPickupMT:Remove()
         self._removed = true
         for i, e in ipairs(state.entities) do
@@ -1412,6 +1413,21 @@ function MockIsaac.Reset(profile)
         RemoveModData = function(mod) state.modData[mod.Name] = nil end,
         GetRandomPosition = function() return VectorCtor(320, 280) end,
     }
+
+    _G.GetPtrHash = function(entity)
+        if entity == nil then
+            return 0
+        end
+        if type(entity) == "table" then
+            if entity._ptrHash ~= nil then
+                return entity._ptrHash
+            end
+            if type(entity.Index) == "number" then
+                return entity.Index
+            end
+        end
+        return 0
+    end
 
     -- RegisterMod
     _G.RegisterMod = function(name, apiVersion)

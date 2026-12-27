@@ -333,25 +333,176 @@ return {
         q5Pedestal:GetData().ApexOwnerSlotKey = tLazSlot
         q5Pedestal:GetData().ApexIsQ5 = true
 
-        -- MC_PRE_USE_ITEM cancels Flip when only Q5 pedestal is present
+        -- MC_PRE_USE_ITEM must NOT cancel Flip (draining charges / blocking T. Lazarus form switch);
+        -- instead it captures a GetPtrHash-safe snapshot and strips duplicate ghost spawns.
         local preFlip = T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_FLIP, CollectibleType.COLLECTIBLE_FLIP, RNG(), tLazA, 0, ActiveSlot.SLOT_PRIMARY, 0)
-        assert(preFlip == true, "Flip must be blocked when targeting a sole Q5 pedestal")
+        assert(preFlip == nil, "Flip must not be cancelled via MC_PRE_USE_ITEM return true")
 
         -- Q5 pedestal refuses direct morph (e.g. Flip morphing into ghost item)
         local didMorph = q5Pedestal:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SACRED_HEART, false, false, false)
         assert(didMorph == false)
         assert(q5Pedestal.SubType == hourglassId)
 
-        -- Even if a Flip callback runs while a normal pedestal exists, duplicate ghost Q5 spawn is stripped
-        local normalPedestal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(200, 280), { seed = 7778 })
-        assert(normalPedestal.SubType == CollectibleType.COLLECTIBLE_SAD_ONION)
-        local preFlipMixed = T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_FLIP, CollectibleType.COLLECTIBLE_FLIP, RNG(), tLazA, 0, ActiveSlot.SLOT_PRIMARY, 0)
-        assert(preFlipMixed ~= true, "Flip should still run when a non-Q5 pedestal is present")
+        -- Distinct wrapper table sharing the same GetPtrHash as the real Q5 pedestal must NOT be deleted as a ghost
+        local q5Wrapper = setmetatable({
+            Type = q5Pedestal.Type,
+            Variant = q5Pedestal.Variant,
+            SubType = q5Pedestal.SubType,
+            Position = Vector(q5Pedestal.Position.X, q5Pedestal.Position.Y),
+            Index = q5Pedestal.Index,
+            _ptrHash = GetPtrHash(q5Pedestal),
+            _removed = false,
+            _data = q5Pedestal._data,
+            GetData = function(self) return self._data end,
+            Exists = function(self) return not self._removed end,
+            Remove = function(self) self._removed = true; q5Pedestal._removed = true end,
+        }, EntityPickup)
+        assert(q5Wrapper ~= q5Pedestal)
+        assert(GetPtrHash(q5Wrapper) == GetPtrHash(q5Pedestal))
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, q5Wrapper.Variant, q5Wrapper)
+        assert(q5Wrapper:Exists() == true, "Wrapper sharing GetPtrHash with original Q5 pedestal must NOT be deleted")
+        assert(q5Pedestal:Exists() == true)
+
+        -- Duplicate ghost Q5 pedestal (different GetPtrHash) spawned during Flip IS removed
         local ghostDup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, hourglassId, Vector(320, 280), { seed = 7779 })
+        assert(GetPtrHash(ghostDup) ~= GetPtrHash(q5Pedestal))
         T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, ghostDup.Variant, ghostDup)
         T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_FLIP, CollectibleType.COLLECTIBLE_FLIP, RNG(), tLazA, 0, ActiveSlot.SLOT_PRIMARY, 0)
-        assert(ghostDup._removed == true, "Duplicate ghost Q5 pedestal spawned during Flip must be removed")
-        assert(q5Pedestal._removed ~= true, "Original Q5 pedestal must remain intact")
+        assert(ghostDup:Exists() == false, "Duplicate ghost Q5 pedestal spawned during Flip must be removed")
+        assert(q5Pedestal:Exists() == true, "Original Q5 pedestal must remain intact")
+    end,
+
+    ["MC_PRE_PICKUP_MORPH sanitizes ignoreModifiers=true external morphs and protects live Q5 pedestals"] = function()
+        local _, _, Registry = setupEnv()
+        T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local magDef = Registry.GetByKey("magdalene")
+        local isaacDef = Registry.GetByKey("isaac")
+
+        local normalPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280))
+        local redirected = T.FireCallback(
+            ModCallbacks.MC_PRE_PICKUP_MORPH,
+            normalPickup.Variant,
+            normalPickup,
+            EntityType.ENTITY_PICKUP,
+            PickupVariant.PICKUP_COLLECTIBLE,
+            magDef.itemId,
+            false,
+            false,
+            true
+        )
+        assert(type(redirected) == "table", "ignoreModifiers=true morph into foreign relic must still be redirected")
+        assert(not Registry.IsApexRelic(redirected[3]), "Redirected item must not be an Apex Relic")
+
+        -- Live Q5 pedestal resists external morph even with ignoreModifiers=true
+        local q5Pickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, isaacDef.itemId, Vector(320, 280))
+        q5Pickup:GetData().ApexIsQ5 = true
+        local blocked = T.FireCallback(
+            ModCallbacks.MC_PRE_PICKUP_MORPH,
+            q5Pickup.Variant,
+            q5Pickup,
+            EntityType.ENTITY_PICKUP,
+            PickupVariant.PICKUP_COLLECTIBLE,
+            CollectibleType.COLLECTIBLE_BREAKFAST,
+            false,
+            false,
+            true
+        )
+        assert(blocked == false, "Live Q5 pedestal must block external morph even when ignoreModifiers=true")
+    end,
+
+    ["ineligible pedestals do not consume cached pool context and stale seeds expire"] = function()
+        local PoolManager, SaveManager, Registry = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot = SaveManager.GetPlayerSlotKey(p1)
+        local genesisId = Registry.GetByKey("isaac").itemId
+        local passSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "standard", true)
+
+        -- Same-frame Decrease=true pool draw, followed by an empty and a touched pedestal before the real one
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, 8880, CollectibleType.COLLECTIBLE_SAD_ONION)
+        local emptyPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, 0, Vector(200, 200), { seed = 8881 })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, emptyPickup.Variant, emptyPickup)
+        local touchedPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_INNER_EYE, Vector(240, 200), { seed = 8882, touched = true })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, touchedPickup.Variant, touchedPickup)
+
+        -- The real eligible pedestal on the same frame still receives the cached POOL_SECRET context
+        local realPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_MAGIC_MUSHROOM, Vector(320, 280), { seed = passSeed })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, realPickup.Variant, realPickup)
+        assert(realPickup.SubType == genesisId, "Ineligible pedestals must not steal same-frame cached pool context")
+        assert(SaveManager.HasRelicSpawned(slot) == true)
+
+        -- Stale seed entry older than 1 frame must expire without ascending
+        local PoolManager2, SaveManager2 = setupEnv()
+        local p2 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot2 = SaveManager2.GetPlayerSlotKey(p2)
+        local staleSeed = findSeedMatchingThreshold(PoolManager2, ItemPoolType.POOL_SECRET, "standard", true)
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, staleSeed, CollectibleType.COLLECTIBLE_SAD_ONION)
+        T.AdvanceFrames(2)
+        local latePickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = staleSeed })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, latePickup.Variant, latePickup)
+        assert(latePickup.SubType == CollectibleType.COLLECTIBLE_SAD_ONION, "Stale cached seed (>1 frame old) must not ascend")
+        assert(SaveManager2.HasRelicSpawned(slot2) == false)
+    end,
+
+    ["cancelled Lemegeton MC_PRE_USE_ITEM auto-expires next frame and on new room"] = function()
+        local PoolManager, SaveManager, Registry = setupEnv()
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot = SaveManager.GetPlayerSlotKey(p1)
+        local genesisId = Registry.GetByKey("isaac").itemId
+        local passSeed = findSeedMatchingThreshold(PoolManager, ItemPoolType.POOL_SECRET, "standard", true)
+
+        -- Simulate another mod cancelling Lemegeton so MC_USE_ITEM never fires
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_LEMEGETON, CollectibleType.COLLECTIBLE_LEMEGETON, RNG(), p1, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, 9100, CollectibleType.COLLECTIBLE_SPOON_BENDER)
+        local blockedPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SPOON_BENDER, Vector(320, 280), { seed = 9100 })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, blockedPickup.Variant, blockedPickup)
+        assert(blockedPickup.SubType == CollectibleType.COLLECTIBLE_SPOON_BENDER)
+        assert(SaveManager.HasRelicSpawned(slot) == false)
+
+        -- Next frame: ignoredItemDepth must have auto-expired cleanly
+        T.AdvanceFrames(1)
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, passSeed, CollectibleType.COLLECTIBLE_SAD_ONION)
+        local nextFramePickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = passSeed })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, nextFramePickup.Variant, nextFramePickup)
+        assert(nextFramePickup.SubType == genesisId, "Cancelled Lemegeton must not latch ignoredItemDepth into next frame")
+        assert(SaveManager.HasRelicSpawned(slot) == true)
+
+        -- Also verify MC_POST_NEW_ROOM resets cancelled Lemegeton on the very same frame
+        local PoolManager2, SaveManager2, Registry2 = setupEnv()
+        local p2 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 0 })
+        local slot2 = SaveManager2.GetPlayerSlotKey(p2)
+        local genesisId2 = Registry2.GetByKey("isaac").itemId
+        local passSeed2 = findSeedMatchingThreshold(PoolManager2, ItemPoolType.POOL_SECRET, "standard", true)
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_LEMEGETON, CollectibleType.COLLECTIBLE_LEMEGETON, RNG(), p2, 0, ActiveSlot.SLOT_PRIMARY, 0)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        ItemPool:GetCollectible(ItemPoolType.POOL_SECRET, true, passSeed2, CollectibleType.COLLECTIBLE_SAD_ONION)
+        local newRoomPickup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 280), { seed = passSeed2 })
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_INIT, newRoomPickup.Variant, newRoomPickup)
+        assert(newRoomPickup.SubType == genesisId2, "MC_POST_NEW_ROOM must clear cancelled Lemegeton depth even on same frame")
+        assert(SaveManager2.HasRelicSpawned(slot2) == true)
+    end,
+
+    ["fallback Flip deduplication tracks kept Q5 entity replacement by GetPtrHash"] = function()
+        local _, SaveManager, Registry = setupEnv()
+        local tLazA = T.CreatePlayer(PlayerType.PLAYER_LAZARUS_B, { controllerIndex = 0 })
+        local tLazSlot = SaveManager.GetPlayerSlotKey(tLazA)
+        local hourglassId = Registry.GetByKey("t_lazarus").itemId
+
+        -- First pickup is untagged duplicate; second is the real ApexIsQ5 pedestal -> replacement updates kept table
+        local untaggedDup = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, hourglassId, Vector(300, 280), { seed = 9501 })
+        local realQ5 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, hourglassId, Vector(360, 280), { seed = 9502 })
+        realQ5:GetData().ApexOwnerSlotKey = tLazSlot
+        realQ5:GetData().ApexIsQ5 = true
+        -- Non-relic ghost overlapping the kept realQ5 (at 360,280) must be removed; untagged position (300,280) should not falsely trigger
+        local ghostOnReal = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(360, 280), { seed = 9503 })
+        local bystanderAtOld = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_INNER_EYE, Vector(300, 280), { seed = 9504 })
+
+        -- Standalone MC_USE_ITEM(FLIP) with no MC_PRE_USE_ITEM triggers fallback deduplication
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_FLIP, CollectibleType.COLLECTIBLE_FLIP, RNG(), tLazA, 0, ActiveSlot.SLOT_PRIMARY, 0)
+
+        assert(untaggedDup:Exists() == false, "Untagged duplicate must be removed in favor of ApexIsQ5 pedestal")
+        assert(realQ5:Exists() == true, "Real ApexIsQ5 pedestal must be kept")
+        assert(ghostOnReal:Exists() == false, "Ghost overlapping replacement kept Q5 pedestal must be removed")
+        assert(bystanderAtOld:Exists() == true, "Pedestal at removed duplicate's position must not be removed")
     end,
 
     ["Death Certificate injection spawns only active uncollected players' relics once per visit"] = function()
