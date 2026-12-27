@@ -547,14 +547,59 @@ local function refreshLookupTables()
     end
 end
 
-local function resetRuntimeState()
+local function resetRoomState()
     slotAnimState = {}
-    openedChests = {}
     chestOpenWindows = {}
     enemyGoldenDrops = {}
     inPillRewrite = false
     inCardRewrite = false
     inGoldenDrop = false
+end
+
+local function clearOpenedChests()
+    openedChests = {}
+    if SaveManagerRef == nil or type(SaveManagerRef.GetRelicData) ~= "function" then
+        return
+    end
+    local game = getGame()
+    if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
+        return
+    end
+    local count = game:GetNumPlayers()
+    for i = 0, count - 1 do
+        local p = game:GetPlayer(i)
+        if p ~= nil then
+            local data = SaveManagerRef.GetRelicData(p, LoadedSignet.Key)
+            if type(data) == "table" then
+                data.openedChests = {}
+            end
+        end
+    end
+end
+
+local function getOpenedChestsMap(holder)
+    if holder ~= nil and SaveManagerRef ~= nil and type(SaveManagerRef.GetRelicData) == "function" then
+        local data = SaveManagerRef.GetRelicData(holder, LoadedSignet.Key)
+        if type(data) == "table" then
+            if type(data.openedChests) ~= "table" then
+                data.openedChests = {}
+            end
+            return data.openedChests
+        end
+    end
+    return openedChests
+end
+
+local function getChestSeedKey(pickup)
+    if pickup ~= nil then
+        local okSeed, initSeed = pcall(function()
+            return pickup.InitSeed
+        end)
+        if okSeed and type(initSeed) == "number" and initSeed ~= 0 then
+            return tostring(initSeed)
+        end
+    end
+    return getUtils().GetEntityKey(pickup)
 end
 
 local function resolvePlayerFromTear(tear)
@@ -886,11 +931,12 @@ local function onPostPickupUpdate(_, pickup)
         return
     end
 
-    local chestKey = getUtils().GetEntityKey(pickup)
-    if openedChests[chestKey] then
+    local chestKey = getChestSeedKey(pickup)
+    local chestMap = getOpenedChestsMap(holder)
+    if chestMap[chestKey] then
         return
     end
-    openedChests[chestKey] = true
+    chestMap[chestKey] = true
 
     local luck = getPlayerLuck(holder)
     local rng = getPlayerRng(holder, def)
@@ -912,11 +958,19 @@ local function onPostBombInit(_, bomb)
 end
 
 local function onPostNewRoom()
-    resetRuntimeState()
+    resetRoomState()
 end
 
-local function onPostGameStarted()
-    resetRuntimeState()
+local function onPostNewLevel()
+    resetRoomState()
+    clearOpenedChests()
+end
+
+local function onPostGameStarted(_, isContinued)
+    resetRoomState()
+    if isContinued ~= true then
+        clearOpenedChests()
+    end
 end
 
 local function unregisterCallbacks(mod)
@@ -924,6 +978,7 @@ local function unregisterCallbacks(mod)
         return
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    mod:RemoveCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     mod:RemoveCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)
     mod:RemoveCallback(ModCallbacks.MC_POST_FIRE_TEAR, onPostFireTear)
@@ -956,13 +1011,15 @@ function LoadedSignet.Init(mod, ctx)
     UtilsRef = (ctx and ctx.Utils) or defaultUtils
 
     refreshLookupTables()
-    resetRuntimeState()
+    resetRoomState()
+    openedChests = {}
 
     if not modRef or type(modRef.AddCallback) ~= "function" then
         return
     end
 
     modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    modRef:AddCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     if CacheFlag ~= nil and CacheFlag.CACHE_LUCK ~= nil then
         modRef:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache, CacheFlag.CACHE_LUCK)

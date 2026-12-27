@@ -507,4 +507,46 @@ return {
         enemy:TakeDamage(10, 0, { Entity = tear }, 0)
         assert(countPickups(PickupVariant.PICKUP_COIN) > coinsBefore, "MC_POST_NEW_ROOM must clear enemy golden drop cap")
     end,
+
+    test_opened_chest_persists_across_room_reentry_and_save_until_new_level = function()
+        local env = setupEnv({ luck = 2 })
+        local p = env.player
+        forceRng(p, env.signet.itemId, { 0.0 })
+
+        -- Open chest in room 1 (InitSeed = 424242, ptrHash = 10)
+        local chest = T.SpawnPickup(PickupVariant.PICKUP_CHEST, 0, Vector(300, 260), { seed = 424242 })
+        chest._ptrHash = 10
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, chest.Variant, chest)
+        local afterFirstOpen = countNonChestPickups()
+        assert(afterFirstOpen >= 1, "Initial chest open must drop bonus loot")
+
+        -- Leave and re-enter room with a fresh wrapper (different ptrHash, same InitSeed)
+        T.ClearRoomEntities()
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM, nil)
+        local reloadedChest = T.SpawnPickup(PickupVariant.PICKUP_CHEST, 0, Vector(300, 260), { seed = 424242 })
+        reloadedChest._ptrHash = 99
+        local nearbyTroll = T.SpawnPickup(PickupVariant.PICKUP_BOMB, BombSubType.BOMB_TROLL, Vector(315, 260))
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, reloadedChest.Variant, reloadedChest)
+        assert(countNonChestPickups() == 1,
+            "Re-entering room with same opened chest InitSeed must NOT re-drop loot (only untouched troll bomb)")
+        assert(nearbyTroll.Variant == PickupVariant.PICKUP_BOMB and nearbyTroll.SubType == BombSubType.BOMB_TROLL,
+            "Re-entering room with already-opened chest must NOT re-open troll-bomb neutralization window")
+
+        -- Save & Continue also preserves opened chest latch
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        T.ClearRoomEntities()
+        local continuedChest = T.SpawnPickup(PickupVariant.PICKUP_CHEST, 0, Vector(300, 260), { seed = 424242 })
+        continuedChest._ptrHash = 123
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, continuedChest.Variant, continuedChest)
+        assert(countNonChestPickups() == 0, "Save & Continue must preserve opened chest InitSeed latch")
+
+        -- Advancing to a new floor resets openedChests cleanly
+        T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL, nil)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM, nil)
+        local nextFloorChest = T.SpawnPickup(PickupVariant.PICKUP_CHEST, 0, Vector(300, 260), { seed = 424242 })
+        nextFloorChest._ptrHash = 200
+        T.FireCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, nextFloorChest.Variant, nextFloorChest)
+        assert(countNonChestPickups() >= 1, "MC_POST_NEW_LEVEL must clear openedChests latch")
+    end,
 }
