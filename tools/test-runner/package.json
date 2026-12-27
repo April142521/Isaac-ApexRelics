@@ -1,0 +1,12 @@
+{
+  "name": "apex-relics-test-runner",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Offline Lua 5.3 test runner for Apex Relics using fengari",
+  "scripts": {
+    "test": "node run_tests.js --all"
+  },
+  "dependencies": {
+    "fengari": "^0.1.4"
+  }
+}

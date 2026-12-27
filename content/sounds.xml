@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<sounds root="sfx/">
+    <sound name="ApexRelicAwakenSfx">
+        <sample weight="1" path="apex_awaken.wav" />
+    </sound>
+    <sound name="ApexAltarPaySfx">
+        <sample weight="1" path="apex_altar_pay.wav" />
+    </sound>
+</sounds>
