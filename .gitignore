@@ -1,0 +1,5 @@
+﻿.superpowers/
+tools/test-runner/node_modules/
+dist/
+__pycache__/
+*.pyc
