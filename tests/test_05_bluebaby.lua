@@ -592,4 +592,67 @@ return {
         assert(p:GetNumBlueFlies() == 2, "Idempotent Init must not duplicate poop blue flies")
         assert(countCreepEffects() == 1, "Idempotent Init must not duplicate asphyxia zones")
     end,
+
+    test_real_engine_new_room_before_post_game_started_preserves_baseline = function()
+        local function setupWithoutGameStart()
+            clearModules()
+            T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+            local Compat = require("scripts.core.compat")
+            local Registry = require("scripts.core.registry")
+            local SaveManager = require("scripts.core.save_manager")
+            local Utils = require("scripts.core.utils")
+            local CrownOfAsphyxia = require("scripts.items.normal.05_bluebaby")
+            local mod = RegisterMod("ApexRelics", 1)
+            Registry.ResolveItemIds()
+            SaveManager.Init(mod)
+            CrownOfAsphyxia.Init(mod, {
+                Compat = Compat,
+                Registry = Registry,
+                SaveManager = SaveManager,
+                Utils = Utils,
+            })
+            local relic = Registry.GetByKey("bluebaby")
+            local player = T.CreatePlayer(PlayerType.PLAYER_BLUEBABY, { soulHearts = 6, damage = 4.0 })
+            player:AddCollectible(relic.itemId, 0, true)
+            return player, SaveManager
+        end
+
+        for _, isContinued in ipairs({ false, true }) do
+            local label = isContinued and "Save & Continue (true)" or "Fresh run (false)"
+            local p, SaveManager = setupWithoutGameStart()
+
+            -- Baseline room poops (one intact, one already destroyed) present on room entry
+            local baseIntact = T.SetGridEntity(18, GridEntityType.GRID_POOP, { state = 0 })
+            baseIntact.ToPoop = function(self) return self end
+            baseIntact.Destroy = function() return Game():GetRoom():DestroyGrid(18, true) end
+            local baseDestroyed = T.SetGridEntity(19, GridEntityType.GRID_POOP, { state = 1000 })
+            baseDestroyed.ToPoop = function(self) return self end
+            baseDestroyed.Destroy = function() return false end
+
+            -- Real Isaac startup/continue order: MC_POST_NEW_ROOM BEFORE MC_POST_GAME_STARTED
+            T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM, nil)
+            T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, isContinued)
+
+            -- Baseline poops must still NOT trigger on updates
+            T.TriggerPoopUpdate(baseIntact)
+            T.TriggerPoopUpdate(baseDestroyed)
+            T.FireCallback(ModCallbacks.MC_POST_UPDATE, nil)
+            assert(p:GetNumBlueFlies() == 0, label .. ": baseline poops must not spawn flies")
+            assert(countCreepEffects() == 0, label .. ": baseline poops must not spawn zones")
+
+            -- Mid-room poop spawn in starting/continued room MUST trigger immediately (no room transition needed)
+            local midPoop = T.AddPoop(Vector(280, 240))
+            assert(p:GetNumBlueFlies() == 2, label .. ": mid-room poop spawn must summon 2 blue flies")
+            assert(countCreepEffects() == 1, label .. ": mid-room poop spawn must create 1 asphyxia zone")
+
+            -- Mid-room poop destroy MUST trigger immediately and increment poopsDestroyed
+            midPoop:Destroy(true)
+            T.TriggerPoopUpdate(midPoop)
+            T.FireCallback(ModCallbacks.MC_POST_UPDATE, nil)
+            assert(p:GetNumBlueFlies() == 4, label .. ": poop destroy must summon 2 more blue flies")
+            assert(countCreepEffects() == 2, label .. ": poop destroy must create 1 more asphyxia zone")
+            local data = SaveManager.GetRelicData(p, "bluebaby")
+            assert(data.poopsDestroyed == 1, label .. ": poop destroy must increment poopsDestroyed to 1")
+        end
+    end,
 }

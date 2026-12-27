@@ -833,7 +833,11 @@ end
 -- Callbacks
 
 local function onPostGameStarted(_, isContinued)
-    resetRoomState(false)
+    local hadBaseline = roomBaselineReady
+    resetRoomState(hadBaseline)
+    if hadBaseline then
+        snapshotBaselinePoops()
+    end
     lastSoulCount = {}
     if isContinued ~= true then
         fallbackRelicData = {}
