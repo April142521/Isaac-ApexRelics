@@ -12,7 +12,7 @@ $ModRoot = $PSScriptRoot
 $DistRoot = Join-Path $ModRoot 'dist'
 $StageDir = Join-Path $DistRoot 'ApexRelics'
 $ArchivesDir = Join-Path (Split-Path -Parent $ModRoot) 'archives'
-$ZipPath = Join-Path $ArchivesDir 'ApexRelics-v0.1.0-vertical-slice.zip'
+$ZipPath = Join-Path $ArchivesDir 'ApexRelics-v0.2.0-phase2a.zip'
 
 $RuntimeItems = @(
     'metadata.xml',
@@ -99,8 +99,16 @@ $RequiredEntries = New-Object 'System.Collections.Generic.List[string]'
     'ApexRelics/scripts/core/q5_vfx.lua',
     'ApexRelics/scripts/core/registry.lua',
     'ApexRelics/scripts/core/save_manager.lua',
+    'ApexRelics/scripts/core/utils.lua',
     'ApexRelics/scripts/items/normal/01_isaac.lua',
     'ApexRelics/scripts/items/normal/02_magdalene.lua',
+    'ApexRelics/scripts/items/normal/03_cain.lua',
+    'ApexRelics/scripts/items/normal/04_judas.lua',
+    'ApexRelics/scripts/items/normal/05_bluebaby.lua',
+    'ApexRelics/scripts/items/normal/06_eve.lua',
+    'ApexRelics/scripts/items/normal/07_samson.lua',
+    'ApexRelics/scripts/items/normal/08_azazel.lua',
+    'ApexRelics/scripts/items/normal/09_lazarus.lua',
     'ApexRelics/scripts/items/normal/11_lost.lua',
     'ApexRelics/scripts/items/tainted/18_t_isaac.lua',
     'ApexRelics/scripts/items/tainted/20_t_cain.lua',
