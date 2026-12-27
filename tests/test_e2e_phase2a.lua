@@ -505,4 +505,93 @@ return {
             end
         )
     end,
+
+    test_e2e_phase2a_in_place_damage_scaling_preserves_extra_source_and_single_dispatch = function()
+        -- Verify Judas (crit), Blue Baby (blue-fly bonus), and Samson (Armor-Break)
+        -- all scale damage in-place via REPENTOGON { Damage = ... } without
+        -- re-dispatching MC_ENTITY_TAKE_DMG or dropping extraSource.
+        resetAndBoot(nil, false)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+
+        local Registry = ApexRelics.Ctx.Registry
+        local SaveManager = ApexRelics.Ctx.SaveManager
+        local mod = ApexRelics.Mod
+        local room = Game():GetRoom()
+
+        local holder = T.CreatePlayer(PlayerType.PLAYER_JUDAS, {
+            controllerIndex = 0,
+            hearts = 6,
+            maxHearts = 6,
+            soulHearts = 8, -- 4 full soul hearts -> Blue Baby fly mult = 1.48x
+            damage = 10.0,
+        })
+        local judasDef = Registry.GetByKey("judas")
+        local blueDef = Registry.GetByKey("bluebaby")
+        local samsonDef = Registry.GetByKey("samson")
+        holder:AddCollectible(judasDef.itemId, 0, true)
+        holder:AddCollectible(blueDef.itemId, 0, true)
+        holder:AddCollectible(samsonDef.itemId, 0, true)
+
+        -- Guarantee Judas crit (3 deals -> 1.95x) and suppress Blue Baby frost split burst
+        SaveManager.GetRelicData(holder, "judas").betrayalDeals = 3
+        holder._itemRngs[judasDef.itemId] = {
+            RandomFloat = function() return 0.0 end,
+            RandomInt = function() return 0 end,
+            Next = function() return 1 end,
+            GetSeed = function() return 111 end,
+            SetSeed = function() end,
+        }
+        holder._itemRngs[blueDef.itemId] = {
+            RandomFloat = function() return 0.99 end,
+            RandomInt = function() return 0 end,
+            Next = function() return 1 end,
+            GetSeed = function() return 222 end,
+            SetSeed = function() end,
+        }
+
+        -- Stamp foe with Samson Armor-Break (1.5x) via entering uncleared room at full rage
+        SaveManager.GetRelicData(holder, "samson").rageStacks = 6
+        room:SetClear(false)
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 260), 500)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+
+        local fly = holder:AddBlueFlies(1, foe.Position, foe)
+        local sentinelExtra = { Tag = "sentinel_extra_source" }
+        local seenAmount = nil
+        local seenExtra = nil
+        local postCalls = 0
+        local shouldCancel = false
+        mod:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, ent, amt, _flags, _src, _cd, extra)
+            if ent == foe then
+                postCalls = postCalls + 1
+                seenAmount = amt
+                seenExtra = extra
+                if shouldCancel then
+                    return false
+                end
+            end
+            return nil
+        end)
+
+        -- Direct FireCallback checks chained { Damage = ... } and extraSource survival
+        local expected = 10.0 * 1.95 * 1.48 * 1.5
+        local res = T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, foe.Type, foe, 10.0, 0, { Entity = fly }, 0, sentinelExtra)
+        assert(type(res) == "table" and approxEqual(res.Damage, expected),
+            "Expected combined in-place Damage " .. tostring(expected) .. ", got " .. tostring(res and res.Damage))
+        assert(postCalls == 1, "Chained scaling must invoke later hook exactly once, got " .. tostring(postCalls))
+        assert(approxEqual(seenAmount, expected), "Later callback must receive scaled Damage, got " .. tostring(seenAmount))
+        assert(seenExtra == sentinelExtra, "extraSource must survive intact across all 3 scaling hooks")
+
+        -- End-to-end TakeDamage checks HP deduction and cancellation
+        local hpBefore = foe.HitPoints
+        assert(foe:TakeDamage(10.0, 0, { Entity = fly }, 0) == true)
+        assert(approxEqual(hpBefore - foe.HitPoints, expected),
+            "Expected exact HP loss " .. tostring(expected) .. ", got " .. tostring(hpBefore - foe.HitPoints))
+
+        shouldCancel = true
+        local hpBeforeCancel = foe.HitPoints
+        assert(foe:TakeDamage(10.0, 0, { Entity = fly }, 0) == false)
+        assert(approxEqual(foe.HitPoints, hpBeforeCancel),
+            "Later callback returning false must cancel combined Judas+BlueBaby+Samson hit")
+    end,
 }

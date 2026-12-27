@@ -361,7 +361,7 @@ return {
 
         p:AddCollectible(CollectibleType.COLLECTIBLE_SPIDER_BITE, 0, true)
         p:AddCollectible(CollectibleType.COLLECTIBLE_COMMON_COLD, 0, true)
-        p:AddCollectible(CollectibleType.COLLECTIBLE_MOMS_CONTACT, 0, true)
+        p:AddCollectible(CollectibleType.COLLECTIBLE_MOMS_CONTACTS, 0, true)
         p:AddCollectible(CollectibleType.COLLECTIBLE_FIRE_MIND, 0, true)
         p:AddCollectible(CollectibleType.COLLECTIBLE_IRON_BAR, 0, true)
         p:AddCollectible(CollectibleType.COLLECTIBLE_MOMS_EYESHADOW, 0, true)
@@ -548,5 +548,109 @@ return {
         nextFloorChest._ptrHash = 200
         T.FireCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, nextFloorChest.Variant, nextFloorChest)
         assert(countNonChestPickups() >= 1, "MC_POST_NEW_LEVEL must clear openedChests latch")
+    end,
+
+    test_negative_pill_and_card_consumption_mimic_golden_and_pcall_error = function()
+        local env = setupEnv({ luck = 2 })
+        local p = env.player
+        local seenFlags = {}
+        env.mod:AddCallback(ModCallbacks.MC_USE_PILL, function(_, _effect, player, flags)
+            if player == p then
+                seenFlags[#seenFlags + 1] = flags
+            end
+        end)
+
+        -- Owned negative pill consumes slot 0 and strips USE_OWNED before re-invoking UsePill
+        p:SetPill(0, 3)
+        local okPill = p:UsePill(PillEffect.PILLEFFECT_HEALTH_DOWN, 3, UseFlag.USE_OWNED)
+        assert(okPill == false, "Owned negative pill rewrite must cancel vanilla call")
+        assert(p:GetPill(0) == PillColor.PILL_NULL, "Owned negative pill must consume slot 0")
+        assert(seenFlags[#seenFlags] == 0, "Re-invoked UsePill must strip UseFlag.USE_OWNED")
+
+        -- Non-matching slot 0 pill is NOT consumed
+        p:SetPill(0, 9)
+        assert(p:UsePill(PillEffect.PILLEFFECT_SPEED_DOWN, 3, UseFlag.USE_OWNED) == false)
+        assert(p:GetPill(0) == 9, "Non-matching pill slot 0 must NOT be consumed")
+
+        -- USE_MIMIC (Placebo/Echo Chamber) does NOT consume slot 0
+        p:SetPill(0, 3)
+        assert(p:UsePill(PillEffect.PILLEFFECT_RANGE_DOWN, 3, UseFlag.USE_OWNED | UseFlag.USE_MIMIC) == false)
+        assert(p:GetPill(0) == 3, "USE_MIMIC negative pill must NOT consume slot 0")
+
+        -- Golden Pill (14) and Golden Horse Pill (2062) do NOT consume slot 0
+        for _, goldColor in ipairs({ PillColor.PILL_GOLD, PillColor.PILL_GOLD + 2048 }) do
+            p:SetPill(0, goldColor)
+            assert(p:UsePill(PillEffect.PILLEFFECT_TEARS_DOWN, goldColor, UseFlag.USE_OWNED) == false)
+            assert(p:GetPill(0) == goldColor, "Golden pill (" .. tostring(goldColor) .. ") must NOT consume slot 0")
+        end
+
+        -- Owned negative card consumes slot 0; USE_MIMIC does NOT
+        p:SetCard(0, Card.CARD_TOWER)
+        local okCard = p:UseCard(Card.CARD_TOWER, UseFlag.USE_OWNED)
+        assert(okCard == false, "Owned negative card must cancel vanilla call")
+        assert(p:GetCard(0) == Card.CARD_NULL, "Owned negative card must consume slot 0")
+
+        p:SetCard(0, Card.CARD_HIGH_PRIESTESS)
+        assert(p:UseCard(Card.CARD_HIGH_PRIESTESS, UseFlag.USE_OWNED | UseFlag.USE_MIMIC) == false)
+        assert(p:GetCard(0) == Card.CARD_HIGH_PRIESTESS, "USE_MIMIC negative card must NOT consume slot 0")
+
+        -- Failed pcall in onPreUsePill must NOT return true and must NOT consume slot 0
+        p:SetPill(0, 3)
+        local origUsePill = p.UsePill
+        p.UsePill = function()
+            error("simulated pill error")
+        end
+        local errPillRes = T.FireCallback(ModCallbacks.MC_PRE_USE_PILL, PillEffect.PILLEFFECT_LUCK_DOWN, PillEffect.PILLEFFECT_LUCK_DOWN, 3, p, UseFlag.USE_OWNED)
+        p.UsePill = origUsePill
+        assert(errPillRes == nil, "Failed pcall in onPreUsePill must NOT cancel vanilla (must return nil)")
+        assert(p:GetPill(0) == 3, "Failed pcall in onPreUsePill must NOT consume slot 0")
+
+        -- Failed pcall in onPreUseCard must NOT return true and must NOT consume slot 0
+        p:SetCard(0, Card.CARD_TOWER)
+        local origSpawn = Isaac.Spawn
+        Isaac.Spawn = function()
+            error("simulated card spawn error")
+        end
+        local errCardRes = T.FireCallback(ModCallbacks.MC_PRE_USE_CARD, Card.CARD_TOWER, Card.CARD_TOWER, p, UseFlag.USE_OWNED)
+        Isaac.Spawn = origSpawn
+        assert(errCardRes == nil, "Failed pcall in onPreUseCard must NOT cancel vanilla (must return nil)")
+        assert(p:GetCard(0) == Card.CARD_TOWER, "Failed pcall in onPreUseCard must NOT consume slot 0")
+    end,
+
+    test_destroyed_slot_death_latch_persists_across_room_reentry_until_new_level = function()
+        local env = setupEnv({ luck = 2 })
+        local p = env.player
+        forceRng(p, env.signet.itemId, { 0.0 })
+
+        local slot = T.SpawnSlot(SlotVariant.SLOT_MACHINE, Vector(320, 260), { anim = "Death", seed = 777777 })
+        slot._ptrHash = 10
+        T.TriggerSlotUpdate(slot)
+        local afterFirst = countNonChestPickups()
+        assert(afterFirst >= 2, "Initial destroyed slot Death must drop jackpot coins")
+
+        -- Room re-entry with fresh wrapper (new ptrHash, same InitSeed) must NOT re-trigger
+        T.ClearRoomEntities()
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM, nil)
+        local reloadedSlot = T.SpawnSlot(SlotVariant.SLOT_MACHINE, Vector(320, 260), { anim = "Death", seed = 777777 })
+        reloadedSlot._ptrHash = 99
+        T.TriggerSlotUpdate(reloadedSlot)
+        assert(countNonChestPickups() == 0, "Re-entering room with destroyed slot InitSeed must NOT re-drop coins")
+
+        -- Save & Continue preserves deathSlots latch
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        T.ClearRoomEntities()
+        local contSlot = T.SpawnSlot(SlotVariant.SLOT_MACHINE, Vector(320, 260), { anim = "Death", seed = 777777 })
+        contSlot._ptrHash = 123
+        T.TriggerSlotUpdate(contSlot)
+        assert(countNonChestPickups() == 0, "Save & Continue must preserve deathSlots latch")
+
+        -- Advancing to next floor clears deathSlots latch
+        T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL, nil)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM, nil)
+        local nextFloorSlot = T.SpawnSlot(SlotVariant.SLOT_MACHINE, Vector(320, 260), { anim = "Death", seed = 777777 })
+        nextFloorSlot._ptrHash = 200
+        T.TriggerSlotUpdate(nextFloorSlot)
+        assert(countNonChestPickups() >= 2, "MC_POST_NEW_LEVEL must clear deathSlots latch")
     end,
 }

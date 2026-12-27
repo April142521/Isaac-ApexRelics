@@ -72,7 +72,7 @@ local LUCK_PROC_ITEMS = {
     { itemKey = "COLLECTIBLE_TOUGH_LOVE", base = 0.10, perLuck = 0.05, damageMult = 2.0 },
     { itemKey = "COLLECTIBLE_SPIDER_BITE", flagKey = "TEAR_SLOW", base = 0.10, perLuck = 0.05 },
     { itemKey = "COLLECTIBLE_COMMON_COLD", flagKey = "TEAR_POISON", base = 0.10, perLuck = 0.04 },
-    { itemKey = "COLLECTIBLE_MOMS_CONTACT", flagKey = "TEAR_FREEZE", base = 0.10, perLuck = 0.05 },
+    { itemKey = "COLLECTIBLE_MOMS_CONTACTS", flagKey = "TEAR_FREEZE", base = 0.10, perLuck = 0.05 },
     { itemKey = "COLLECTIBLE_FIRE_MIND", flagKey = "TEAR_BURN", base = 0.10, perLuck = 0.03 },
     { itemKey = "COLLECTIBLE_IRON_BAR", flagKey = "TEAR_CONFUSION", base = 0.10, perLuck = 0.03 },
     { itemKey = "COLLECTIBLE_MOMS_PERFUME", flagKey = "TEAR_FEAR", base = 0.15, perLuck = 0.04 },
@@ -99,6 +99,7 @@ local chestVariantSet = {}
 
 local slotAnimState = {}
 local openedChests = {}
+local deathSlots = {}
 local chestOpenWindows = {}
 local enemyGoldenDrops = {}
 
@@ -337,7 +338,7 @@ local function resolveSpawnPos(basePos, owner)
     return pos
 end
 
-local function spawnPickup(variant, subType, basePos, owner, rng)
+local function spawnPickup(variant, subType, basePos, owner, rng, strict)
     if Isaac == nil or type(Isaac.Spawn) ~= "function" then
         return nil
     end
@@ -348,6 +349,9 @@ local function spawnPickup(variant, subType, basePos, owner, rng)
     local ok, ent = pcall(Isaac.Spawn, pickupType, variant, subType, spawnPos, vel, owner)
     if ok then
         return ent
+    end
+    if strict then
+        error(ent)
     end
     return nil
 end
@@ -556,8 +560,9 @@ local function resetRoomState()
     inGoldenDrop = false
 end
 
-local function clearOpenedChests()
+local function clearFloorLatches()
     openedChests = {}
+    deathSlots = {}
     if SaveManagerRef == nil or type(SaveManagerRef.GetRelicData) ~= "function" then
         return
     end
@@ -572,6 +577,7 @@ local function clearOpenedChests()
             local data = SaveManagerRef.GetRelicData(p, LoadedSignet.Key)
             if type(data) == "table" then
                 data.openedChests = {}
+                data.deathSlots = {}
             end
         end
     end
@@ -588,6 +594,19 @@ local function getOpenedChestsMap(holder)
         end
     end
     return openedChests
+end
+
+local function getDeathSlotsMap(holder)
+    if holder ~= nil and SaveManagerRef ~= nil and type(SaveManagerRef.GetRelicData) == "function" then
+        local data = SaveManagerRef.GetRelicData(holder, LoadedSignet.Key)
+        if type(data) == "table" then
+            if type(data.deathSlots) ~= "table" then
+                data.deathSlots = {}
+            end
+            return data.deathSlots
+        end
+    end
+    return deathSlots
 end
 
 local function getChestSeedKey(pickup)
@@ -798,6 +817,18 @@ local function onEntityTakeDmg(_, entity, _amount, _damageFlags, source, _countd
     return nil
 end
 
+local function hasUseFlag(flags, flag)
+    return type(flags) == "number" and type(flag) == "number" and (flags & flag) == flag
+end
+
+local function isGoldenPill(pillColor)
+    if type(pillColor) ~= "number" then
+        return false
+    end
+    local goldColor = (PillColor ~= nil and PillColor.PILL_GOLD ~= nil) and PillColor.PILL_GOLD or 14
+    return (pillColor % 2048) == goldColor
+end
+
 -- Official REPENTOGON signature: (pillEffect, pillColor, player, useFlags)
 local function onPreUsePill(_, pillEffect, pillColor, player, useFlags)
     if inPillRewrite then
@@ -814,9 +845,28 @@ local function onPreUsePill(_, pillEffect, pillColor, player, useFlags)
         return nil
     end
 
+    local flags = (type(useFlags) == "number") and useFlags or 0
+    local owned = UseFlag ~= nil and hasUseFlag(flags, UseFlag.USE_OWNED)
+    local mimic = UseFlag ~= nil and hasUseFlag(flags, UseFlag.USE_MIMIC)
+    local strippedFlags = (UseFlag ~= nil and type(UseFlag.USE_OWNED) == "number") and (flags & (~UseFlag.USE_OWNED)) or flags
+    local colorVal = pillColor or 0
+
     inPillRewrite = true
-    pcall(player.UsePill, player, positiveEffect, pillColor or 0, useFlags or 0)
+    local ok = pcall(player.UsePill, player, positiveEffect, colorVal, strippedFlags)
     inPillRewrite = false
+
+    if not ok then
+        return nil
+    end
+
+    local pillNull = (PillColor ~= nil and PillColor.PILL_NULL ~= nil) and PillColor.PILL_NULL or 0
+    if owned and not mimic and not isGoldenPill(colorVal) and colorVal ~= pillNull
+        and type(player.GetPill) == "function" and type(player.SetPill) == "function" then
+        local okGet, heldPill = pcall(player.GetPill, player, 0)
+        if okGet and heldPill == colorVal then
+            pcall(player.SetPill, player, 0, pillNull)
+        end
+    end
 
     if SoundEffect ~= nil and SoundEffect.SOUND_THUMBSUP ~= nil then
         getUtils().PlaySound(SoundEffect.SOUND_THUMBSUP, 0.75, 1.05)
@@ -838,7 +888,7 @@ local function onUsePill(_, pillEffect, player, _useFlags, _pillColor)
 end
 
 -- Official REPENTOGON signature: (card, player, useFlags)
-local function onPreUseCard(_, card, player, _useFlags)
+local function onPreUseCard(_, card, player, useFlags)
     if inCardRewrite then
         return nil
     end
@@ -855,17 +905,33 @@ local function onPreUseCard(_, card, player, _useFlags)
     local rng = getPlayerRng(player, def)
     local ok = pcall(function()
         if PickupVariant ~= nil then
-            spawnPickup(PickupVariant.PICKUP_COIN, pickBonusCoinSubType(luck, rng), player.Position, player, rng)
-            spawnPickup(PickupVariant.PICKUP_KEY, (KeySubType ~= nil and KeySubType.KEY_NORMAL) or 1, player.Position, player, rng)
+            spawnPickup(PickupVariant.PICKUP_COIN, pickBonusCoinSubType(luck, rng), player.Position, player, rng, true)
+            spawnPickup(PickupVariant.PICKUP_KEY, (KeySubType ~= nil and KeySubType.KEY_NORMAL) or 1, player.Position, player, rng, true)
             local chestVar = (luck >= 4 and PickupVariant.PICKUP_LOCKEDCHEST) or PickupVariant.PICKUP_CHEST
             if chestVar ~= nil then
-                spawnPickup(chestVar, 1, player.Position, player, rng)
+                spawnPickup(chestVar, 1, player.Position, player, rng, true)
             end
         end
     end)
     inCardRewrite = false
 
-    if ok and SoundEffect ~= nil and SoundEffect.SOUND_THUMBSUP ~= nil then
+    if not ok then
+        return nil
+    end
+
+    local flags = (type(useFlags) == "number") and useFlags or 0
+    local owned = UseFlag ~= nil and hasUseFlag(flags, UseFlag.USE_OWNED)
+    local mimic = UseFlag ~= nil and hasUseFlag(flags, UseFlag.USE_MIMIC)
+    local cardNull = (Card ~= nil and Card.CARD_NULL ~= nil) and Card.CARD_NULL or 0
+    if owned and not mimic and card ~= cardNull
+        and type(player.GetCard) == "function" and type(player.SetCard) == "function" then
+        local okGet, heldCard = pcall(player.GetCard, player, 0)
+        if okGet and heldCard == card then
+            pcall(player.SetCard, player, 0, cardNull)
+        end
+    end
+
+    if SoundEffect ~= nil and SoundEffect.SOUND_THUMBSUP ~= nil then
         getUtils().PlaySound(SoundEffect.SOUND_THUMBSUP, 0.75, 1.05)
     end
     return true
@@ -909,6 +975,14 @@ local function onPostSlotUpdate(_, slot)
     slotAnimState[slotKey] = anim
 
     if (anim == "Prize" or anim == "Death") and prevAnim ~= anim then
+        if anim == "Death" then
+            local deathKey = getChestSeedKey(slot)
+            local deathMap = getDeathSlotsMap(holder)
+            if deathMap[deathKey] then
+                return
+            end
+            deathMap[deathKey] = true
+        end
         local luck = getPlayerLuck(holder)
         local rng = getPlayerRng(holder, def)
         local baseCount = (anim == "Death") and 2 or 1
@@ -963,13 +1037,13 @@ end
 
 local function onPostNewLevel()
     resetRoomState()
-    clearOpenedChests()
+    clearFloorLatches()
 end
 
 local function onPostGameStarted(_, isContinued)
     resetRoomState()
     if isContinued ~= true then
-        clearOpenedChests()
+        clearFloorLatches()
     end
 end
 
@@ -1013,6 +1087,7 @@ function LoadedSignet.Init(mod, ctx)
     refreshLookupTables()
     resetRoomState()
     openedChests = {}
+    deathSlots = {}
 
     if not modRef or type(modRef.AddCallback) ~= "function" then
         return

@@ -571,4 +571,36 @@ return {
         assert(p:GetHearts() == 4, "Ambient non-enemy NPCs must NOT refund red hearts")
         assert(countHalfRedHearts() == 0, "Ambient non-enemy NPCs must NOT drop HEART_HALF")
     end,
+
+    test_cursed_door_and_sacrifice_spikes_ignore_soul_heart_hits = function()
+        local env = setupEnv({ hearts = 6, maxHearts = 6, soulHearts = 2 })
+        local p = env.player
+        local data = env.SaveManager.GetRelicData(p, "eve")
+
+        -- With soul hearts present, Curse Room door and Sacrifice Room spikes must NOT spawn ravens
+        Game():GetRoom():SetType(RoomType.ROOM_DEFAULT)
+        firePlayerDamage(p, 1, DamageFlag.DAMAGE_CURSED_DOOR)
+        T.AdvanceFrames(1)
+        Game():GetRoom():SetType(RoomType.ROOM_SACRIFICE)
+        firePlayerDamage(p, 1, DamageFlag.DAMAGE_SPIKES)
+        assert((data.floorRavens or 0) == 0,
+            "Soul-heart hits on Cursed Door / Sacrifice Spikes must NOT spawn ravens, got " .. tostring(data.floorRavens))
+
+        -- Explicit red-heart spends still count even while soul hearts are present
+        T.AdvanceFrames(1)
+        firePlayerDamage(p, 1, DamageFlag.DAMAGE_IV_BAG)
+        T.AdvanceFrames(1)
+        firePlayerDamage(p, 1, DamageFlag.DAMAGE_RED_HEARTS)
+        assert(data.floorRavens == 2, "Explicit red-heart spends must still spawn ravens with soul hearts present")
+
+        -- Once soul hearts are 0, Curse Room door and Sacrifice Room spikes DO spawn ravens
+        p:AddSoulHearts(-2)
+        T.AdvanceFrames(1)
+        Game():GetRoom():SetType(RoomType.ROOM_DEFAULT)
+        firePlayerDamage(p, 1, DamageFlag.DAMAGE_CURSED_DOOR)
+        T.AdvanceFrames(1)
+        Game():GetRoom():SetType(RoomType.ROOM_SACRIFICE)
+        firePlayerDamage(p, 1, DamageFlag.DAMAGE_SPIKES)
+        assert(data.floorRavens == 4, "Red-heart hits on Cursed Door / Sacrifice Spikes (0 soul hearts) must spawn ravens")
+    end,
 }

@@ -312,17 +312,21 @@ return {
         assert(bm2.Price == PickupPrice.PRICE_THREE_SOULHEARTS, "Black Market -3 stays heart price at 20c")
         assert(bm3.Price == PickupPrice.PRICE_ONE_HEART_AND_ONE_SOUL_HEART, "Black Market -9 stays heart price at 20c")
 
-        -- Simulate room re-entry + Save & Continue with bm1 reloaded at Price = 15
+        -- Simulate room re-entry + Save & Continue with bm1 reloaded at Price = 15, AutoUpdatePrice = false
         T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
         T.ClearRoomEntities()
         room:SetType(RoomType.ROOM_BLACK_MARKET)
-        local bm1Reloaded = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_CHAOS, Vector(260, 240), { price = 15, seed = bmSeed })
+        local bm1Reloaded = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_CHAOS, Vector(260, 240), { price = 15, seed = bmSeed, autoUpdatePrice = false })
         bm1Reloaded._ptrHash = 999
         p:AddCoins(-15) -- 20 -> 5
         T.FireCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, bm1Reloaded.Variant, bm1Reloaded)
         assert(bm1Reloaded.Price == PickupPrice.PRICE_ONE_SOUL_HEART,
             "Persisted origPrices must restore PRICE_ONE_SOUL_HEART across room re-entry & Save/Continue, got " .. tostring(bm1Reloaded.Price))
+        assert(bm1Reloaded.AutoUpdatePrice == true,
+            "Persisted overriddenAutoUpdate must restore AutoUpdatePrice = true across room re-entry & Save/Continue")
+        assert(env.SaveManager.GetRelicData(p, "judas").overriddenAutoUpdate[tostring(bmSeed)] == nil,
+            "overriddenAutoUpdate entry must clear after restoring AutoUpdatePrice = true")
 
         -- Non-deal rooms (ROOM_SHOP) must never rewrite heart prices
         T.ClearRoomEntities()
@@ -345,6 +349,20 @@ return {
         T.TriggerShopPurchase(shopPickup, p, 15)
         local data = env.SaveManager.GetRelicData(p, "judas")
         assert((data.betrayalDeals or 0) == 0, "ROOM_SHOP purchase must not count as betrayal deal")
+
+        -- Non-collectible Black Market consumables and 0-coin / PRICE_FREE freebies must NOT count
+        room:SetType(RoomType.ROOM_BLACK_MARKET)
+        local bmHeart = T.SpawnPickup(PickupVariant.PICKUP_HEART, HeartSubType.HEART_FULL, Vector(220, 240), { price = 5 })
+        local bmKey = T.SpawnPickup(PickupVariant.PICKUP_KEY, KeySubType.KEY_NORMAL, Vector(260, 240), { price = 5 })
+        local bmPill = T.SpawnPickup(PickupVariant.PICKUP_PILL, 1, Vector(300, 240), { price = 5 })
+        local bmFreeCollectible = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BREAKFAST, Vector(340, 240), { price = 0 })
+        T.TriggerShopPurchase(bmHeart, p, 5)
+        T.TriggerShopPurchase(bmKey, p, 5)
+        T.TriggerShopPurchase(bmPill, p, 5)
+        T.TriggerShopPurchase(bmFreeCollectible, p, 0)
+        T.TriggerShopPurchase(bmFreeCollectible, p, PickupPrice.PRICE_FREE)
+        assert((data.betrayalDeals or 0) == 0,
+            "Black Market consumables and 0-coin/PRICE_FREE items must NOT increment betrayalDeals, got " .. tostring(data.betrayalDeals))
 
         -- 2 coin deals in ROOM_DEVIL + 1 heart deal in ROOM_BLACK_MARKET = 3 betrayalDeals
         room:SetType(RoomType.ROOM_DEVIL)
@@ -391,6 +409,24 @@ return {
         enemy:TakeDamage(10, 0, { Entity = otherTear }, 0)
         assert(approxEqual(enemy.HitPoints, 80.5 - 10),
             "Non-holder attacker must not trigger Thirty Pieces crit, got " .. tostring(enemy.HitPoints))
+
+        -- In-place REPENTOGON table return: MC_ENTITY_TAKE_DMG fires once and later cancel prevents all damage
+        local preDmgHits = 0
+        local cancelNext = false
+        env.mod:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, ent)
+            if ent == enemy then
+                preDmgHits = preDmgHits + 1
+                if cancelNext then
+                    return false
+                end
+            end
+            return nil
+        end)
+        local hpBeforeCancel = enemy.HitPoints
+        cancelNext = true
+        assert(enemy:TakeDamage(10, 0, { Entity = tear }, 0) == false, "Later callback returning false must cancel crit hit")
+        assert(preDmgHits == 1, "Crit scaling must NOT re-dispatch MC_ENTITY_TAKE_DMG, got " .. tostring(preDmgHits))
+        assert(approxEqual(enemy.HitPoints, hpBeforeCancel), "Cancelled crit hit must deal 0 damage")
     end,
 
     test_black_judas_continuity_save_continue_and_idempotent_init = function()

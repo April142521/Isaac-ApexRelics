@@ -36,14 +36,13 @@ local STONE_SHARD_SCALE = 0.78
 local STONE_SHARD_SPEED = 10.0
 local STONE_SHARD_ANGLE_DEG = 35.0
 
-local ARMOR_BREAK_BONUS_MULT = 0.5
+local ARMOR_BREAK_DAMAGE_MULT = 1.5
 local PERM_DMG_PER_RAGE_STACK = 0.35
 
 local SHOCKWAVE_GLYPH = "(O)"
 
 local BREAKABLE_GRID_NAMES = {
     "GRID_ROCK",
-    "GRID_ROCKB",
     "GRID_ROCKT",
     "GRID_ROCK_ALT",
     "GRID_ROCK_ALT2",
@@ -65,7 +64,6 @@ local shockwaveFlashes = {}
 local lastSyncedPermDmg = {}
 local fallbackRelicData = {}
 local inShockwave = false
-local inVulnBonus = false
 
 local function isFinite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
@@ -585,7 +583,6 @@ local function resetRoomState()
     armorBroken = {}
     shockwaveFlashes = {}
     inShockwave = false
-    inVulnBonus = false
 end
 
 -- Pure testable helpers
@@ -620,7 +617,6 @@ end
 
 local function onPostGameStarted(_, isContinued)
     inShockwave = false
-    inVulnBonus = false
     lastSyncedPermDmg = {}
     if isContinued ~= true then
         fallbackRelicData = {}
@@ -662,8 +658,8 @@ local function onPostNewLevel()
     end
 end
 
-local function onEntityTakeDmg(_, entity, amount, damageFlags, source, countdown)
-    if inShockwave or inVulnBonus then
+local function onEntityTakeDmg(_, entity, amount, damageFlags, source, _countdown)
+    if inShockwave then
         return nil
     end
     if entity == nil then
@@ -700,25 +696,12 @@ local function onEntityTakeDmg(_, entity, amount, damageFlags, source, countdown
         end
     end
 
-    -- Armor-Break +50% incoming vulnerability amplification (non-recursive).
+    -- Armor-Break +50% incoming vulnerability amplification (in-place via REPENTOGON return table).
     if armorBroken[utils.GetEntityKey(entity)] == true
         and hasAnyHolder()
         and isFinite(amount)
-        and amount > 0
-        and type(entity.TakeDamage) == "function" then
-        inVulnBonus = true
-        local ok, err = pcall(
-            entity.TakeDamage,
-            entity,
-            amount * ARMOR_BREAK_BONUS_MULT,
-            damageFlags or 0,
-            source,
-            countdown or 0
-        )
-        inVulnBonus = false
-        if not ok then
-            logDebug("Armor-Break bonus error: " .. tostring(err))
-        end
+        and amount > 0 then
+        return { Damage = amount * ARMOR_BREAK_DAMAGE_MULT }
     end
 
     return nil

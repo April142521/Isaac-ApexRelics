@@ -40,6 +40,8 @@ local BRIMSTONE_VARIANT_NAMES = {
     "GIANT_RED",
     "THICKER_RED",
     "BRIM_TECH",
+    "THICKER_BRIM_TECH",
+    "GIANT_BRIM_TECH",
 }
 
 local modRef = nil
@@ -499,6 +501,11 @@ local function detonateMarkedEnemies(player, state)
                         player
                     )
                     if okBeam and beam ~= nil then
+                        pcall(function()
+                            beam.DisableFollowParent = true
+                            beam.Position = cloneVec(pos)
+                            beam.ParentOffset = zeroVec
+                        end)
                         if type(beam.GetData) == "function" then
                             local okData, data = pcall(beam.GetData, beam)
                             if okData and type(data) == "table" then
@@ -584,6 +591,9 @@ local function onPostLaserCollision(_, laser, collider)
     if inDetonation or laser == nil or collider == nil or isChainLaser(laser) then
         return
     end
+    if not isBrimstoneVariant(laser.Variant) then
+        return
+    end
     local owner = resolveLaserOwner(laser)
     if not hasWings(owner) then
         return
@@ -622,6 +632,9 @@ local function onEntityTakeDmg(_, entity, _amount, damageFlags, source, _countdo
 
     local owner = nil
     if isLaserEntity(source.Entity) then
+        if not isBrimstoneVariant(source.Entity.Variant) then
+            return nil
+        end
         owner = resolveLaserOwner(source.Entity)
     else
         owner = asPlayer(source.Entity)
@@ -629,6 +642,9 @@ local function onEntityTakeDmg(_, entity, _amount, damageFlags, source, _countdo
             return nil
         end
         if extraEnt ~= nil and isLaserEntity(extraEnt) then
+            if not isBrimstoneVariant(extraEnt.Variant) then
+                return nil
+            end
             local extraOwner = resolveLaserOwner(extraEnt)
             if extraOwner == nil or not sameEntity(extraOwner, owner) then
                 return nil

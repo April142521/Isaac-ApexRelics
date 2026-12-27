@@ -676,7 +676,29 @@ local function onEntityTakeDmg(_, entity, amount, damageFlags)
 
     local frame = getFrameCount()
     if CoreOfTheForbidden.IsVoluntaryRedHeartSpend(damageFlags, getRoomType()) then
-        recordVoluntarySpend(player, "dmg", math.floor(amount), frame)
+        local hasExplicitRedSpend = DamageFlag ~= nil and (
+            (DamageFlag.DAMAGE_RED_HEARTS ~= nil and (damageFlags & DamageFlag.DAMAGE_RED_HEARTS) ~= 0)
+            or (DamageFlag.DAMAGE_IV_BAG ~= nil and (damageFlags & DamageFlag.DAMAGE_IV_BAG) ~= 0)
+            or (DamageFlag.DAMAGE_DEVIL ~= nil and (damageFlags & DamageFlag.DAMAGE_DEVIL) ~= 0)
+        )
+        local shouldCount = true
+        if not hasExplicitRedSpend then
+            local soulHearts = 0
+            if type(player.GetSoulHearts) == "function" then
+                local okSoul, val = pcall(player.GetSoulHearts, player)
+                if okSoul and isFinite(val) then
+                    soulHearts = val
+                end
+            end
+            if soulHearts > 0 then
+                shouldCount = false
+            end
+        end
+        if shouldCount then
+            recordVoluntarySpend(player, "dmg", math.floor(amount), frame)
+        elseif not isFakeDamage(damageFlags) then
+            lastNonVoluntaryDmgFrame[getSlotKey(player)] = frame
+        end
     elseif not isFakeDamage(damageFlags) then
         lastNonVoluntaryDmgFrame[getSlotKey(player)] = frame
     end

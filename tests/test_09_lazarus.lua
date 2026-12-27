@@ -120,9 +120,15 @@ return {
         local pEmptyBone = T.CreatePlayer(PlayerType.PLAYER_THEFORGOTTEN, { maxHearts = 0, hearts = 0, soulHearts = 0, boneHearts = 2 })
         assert(Shroud.GetEffectiveTotalHp(pEmptyBone) == 2, "Expected 2 empty bone hearts to equal 2 hits")
 
+        local pSingleEmptyBone = T.CreatePlayer(PlayerType.PLAYER_THEFORGOTTEN, { maxHearts = 0, hearts = 0, soulHearts = 0, boneHearts = 1 })
+        assert(Shroud.GetEffectiveTotalHp(pSingleEmptyBone) == 1, "Expected 1 empty bone heart to equal 1 hit")
+
+        local pFilledBone = T.CreatePlayer(PlayerType.PLAYER_THEFORGOTTEN, { maxHearts = 0, hearts = 2, soulHearts = 0, boneHearts = 1 })
+        assert(Shroud.GetEffectiveTotalHp(pFilledBone) == 3, "Expected 1 filled bone heart (hearts=2, bone=1) to equal 3 (non-lethal on 2 dmg)")
+
         local pMixedBone = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { maxHearts = 4, hearts = 5, soulHearts = 1, boneHearts = 2 })
-        -- 4 red in containers + 1 red in bone1 (filledBone=1, emptyBone=1) + 1 soul = 7
-        assert(Shroud.GetEffectiveTotalHp(pMixedBone) == 7, "Expected 5 hearts + 1 soul + 1 empty bone = 7")
+        -- hearts (5) + soulHearts (1) + boneHearts (2) = 8 survival buffer against single hits
+        assert(Shroud.GetEffectiveTotalHp(pMixedBone) == 8, "Expected 5 hearts + 1 soul + 2 bone = 8")
     end,
 
     test_non_lethal_fake_and_holy_mantle_hits_do_not_consume_shield = function()
@@ -154,6 +160,41 @@ return {
         assert(proj:Exists() == true and foe.HitPoints == 100, "Holy Mantle block must NOT trigger Death Ring")
         assert(countSound(SoundEffect.SOUND_SUPERHOLY) == 0, "No SUPERHOLY sound when shield is unused")
         assert(data.rebirthBonuses.damage == 0, "No stat absorption when shield is unused")
+        p:GetEffects():RemoveCollectibleEffect(CollectibleType.COLLECTIBLE_HOLY_MANTLE, 1)
+
+        -- Invincibility / active damage cooldown must preserve Shroud Shield
+        p._invincible = true
+        assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, p, 2, 0, { Entity = foe }, 0) == nil,
+            "Invincible player hit must NOT trigger Shroud Shield")
+        assert(data.shroudShieldReady == true, "IsInvincible() must preserve Shroud Shield")
+        p._invincible = false
+
+        p._damageCooldown = 30
+        assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, p, 2, 0, { Entity = foe }, 0) == nil,
+            "Hit during damage cooldown must NOT trigger Shroud Shield")
+        assert(data.shroudShieldReady == true, "GetDamageCooldown() > 0 must preserve Shroud Shield")
+        p._damageCooldown = nil
+
+        p:SetMinDamageCooldown(30)
+        assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, p, 2, 0, { Entity = foe }, 0) == nil,
+            "Hit during SetMinDamageCooldown i-frames must NOT trigger Shroud Shield")
+        assert(data.shroudShieldReady == true, "i-frames must preserve Shroud Shield")
+        p._invulnFrames = 0
+
+        -- Filled bone heart taking 2 damage empties bone fill and survives -> must NOT misfire Shroud Shield
+        local boneEnv = setupEnv({ maxHearts = 0, hearts = 2, soulHearts = 0, boneHearts = 1 }, false, PlayerType.PLAYER_THEFORGOTTEN)
+        local bp = boneEnv.player
+        local bData = boneEnv.SaveManager.GetRelicData(bp, "lazarus")
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, bp)
+        assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, bp, 2, 0, nil, 0) == nil,
+            "Filled bone heart taking 2 damage must NOT misfire Shroud Shield")
+        assert(bData.shroudShieldReady == true, "Filled bone heart must preserve Shroud Shield on 2 dmg")
+
+        -- Emptied bone heart taking 1 damage IS lethal -> triggers Shroud Shield
+        bp._hearts = 0
+        assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, bp, 1, 0, nil, 0) == false,
+            "Empty bone heart taking 1 damage IS lethal and must trigger Shroud Shield")
+        assert(bData.shroudShieldReady == false, "Empty bone heart lethal hit must consume Shroud Shield")
     end,
 
     test_lethal_hit_triggers_shroud_shield_death_ring_stat_absorption_and_no_recursion = function()
@@ -234,7 +275,8 @@ return {
         T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL, nil)
         assert(data.shroudShieldReady == true, "MC_POST_NEW_LEVEL must refresh shroudShieldReady")
 
-        -- Another lethal hit on Floor 2 succeeds
+        -- Another lethal hit on Floor 2 succeeds (previous floor i-frames have expired)
+        p._invulnFrames = 0
         p._hearts = 1
         assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, p, 2, 0, nil, 0) == false)
         assert(data.shroudShieldReady == false)
@@ -341,12 +383,14 @@ return {
             end
             return origTakeDmg(self, ...)
         end
+        p._invulnFrames = 0
         p._hearts = 1
         assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, p, 2, 0, nil, 0) == false)
         assert(threw == true, "Expected simulated error inside Death Ring")
 
         -- After new floor, shield refreshes and Death Ring executes again (proving inDeathRing reset)
         T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL, nil)
+        p._invulnFrames = 0
         p._hearts = 1
         boomFoe.HitPoints = 200
         assert(T.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, p, 2, 0, nil, 0) == false)

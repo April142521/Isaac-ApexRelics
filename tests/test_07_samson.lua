@@ -105,7 +105,6 @@ return {
 
         local breakable = {
             GridEntityType.GRID_ROCK,
-            GridEntityType.GRID_ROCKB,
             GridEntityType.GRID_ROCKT,
             GridEntityType.GRID_ROCK_ALT,
             GridEntityType.GRID_ROCK_ALT2,
@@ -120,6 +119,7 @@ return {
         end
 
         local unbreakable = {
+            GridEntityType.GRID_ROCKB,
             GridEntityType.GRID_WALL,
             GridEntityType.GRID_DOOR,
             GridEntityType.GRID_PIT,
@@ -158,10 +158,9 @@ return {
         local friendlyProj = T.SpawnProjectile(Vector(220, 200), Vector(0, 0), nil)
         friendlyProj:AddEntityFlags(EntityFlag.FLAG_FRIENDLY)
 
-        -- Nearby breakable grids (all 10 types within radius 260 of (200, 200))
+        -- Nearby breakable grids (all 9 types within radius 260 of (200, 200))
         local breakablePlacements = {
             { idx = 33, gType = GridEntityType.GRID_ROCK },       -- (160, 200) dist 40
-            { idx = 34, gType = GridEntityType.GRID_ROCKB },      -- (200, 200) dist 0
             { idx = 35, gType = GridEntityType.GRID_ROCKT },      -- (240, 200) dist 40
             { idx = 36, gType = GridEntityType.GRID_ROCK_ALT },   -- (280, 200) dist 80
             { idx = 37, gType = GridEntityType.GRID_ROCK_ALT2 },  -- (320, 200) dist 120
@@ -179,8 +178,9 @@ return {
         -- Far breakable rock (> 260 away) must be spared: idx 42 -> (520, 200), dist = 320
         local farRock = T.SetGridEntity(42, GridEntityType.GRID_ROCK)
 
-        -- Unbreakable grids inside radius 260 must be spared
+        -- Unbreakable grids inside radius 260 (including indestructible metal block GRID_ROCKB) must be spared
         local protectedGrids = {
+            T.SetGridEntity(34, GridEntityType.GRID_ROCKB),    -- (200, 200) dist 0
             T.SetGridEntity(18, GridEntityType.GRID_WALL),     -- (160, 160)
             T.SetGridEntity(19, GridEntityType.GRID_DOOR),     -- (200, 160)
             T.SetGridEntity(20, GridEntityType.GRID_PIT),      -- (240, 160)
@@ -541,7 +541,7 @@ return {
         firePlayerDamage(p, 1, 0)
         assert(foe2.HitPoints == 200, "Losing relic must disable shockwave")
 
-        -- Guard reset after pcall error: throw inside nested shockwave and inVulnBonus calls
+        -- Guard reset after pcall error in shockwave; Armor-Break amplifies in-place without nested TakeDamage
         p:AddCollectible(env.relic.itemId, 0, true)
         data.rageStacks = 6
         room:SetClear(false)
@@ -563,17 +563,26 @@ return {
         firePlayerDamage(p, 1, 0)
         assert(throwOnCall == nil, "Expected shockwave TakeDamage to trigger simulated throw")
 
-        -- Vuln bonus catches error on inner nested call (call 2) via pcall and resets inVulnBonus
+        -- Armor-Break amplifies in-place with exactly 1 TakeDamage call (no nested call)
         callCount = 0
-        throwOnCall = 2
-        boomEnemy:TakeDamage(20, 0, nil, 0)
-        assert(throwOnCall == nil, "Expected inner inVulnBonus TakeDamage to trigger simulated throw")
-
-        -- Next real hit & armor-break amplification must still work cleanly (guards were reset!)
         local hpBefore = boomEnemy.HitPoints
         boomEnemy:TakeDamage(20, 0, nil, 0)
+        assert(callCount == 1, "Armor-Break must NOT invoke nested TakeDamage, got " .. tostring(callCount))
         assert(approxEqual(boomEnemy.HitPoints, hpBefore - 30),
-            "inVulnBonus guard must reset after pcall error so 1.5x amplification still works")
+            "Armor-Break must amplify damage by 1.5x in-place")
+
+        -- Later callback returning false cancels the amplified outer hit (zero damage lands)
+        local cancelHit = true
+        env.mod:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, ent)
+            if ent == boomEnemy and cancelHit then
+                return false
+            end
+            return nil
+        end)
+        local hpBeforeCancel = boomEnemy.HitPoints
+        assert(boomEnemy:TakeDamage(20, 0, nil, 0) == false, "Later cancel must stop Armor-Break amplified hit")
+        assert(approxEqual(boomEnemy.HitPoints, hpBeforeCancel), "Cancelled Armor-Break hit must deal 0 damage")
+        cancelHit = false
 
         local hpBeforeShock = boomEnemy.HitPoints
         firePlayerDamage(p, 1, 0)

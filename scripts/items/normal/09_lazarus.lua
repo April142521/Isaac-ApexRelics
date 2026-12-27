@@ -455,11 +455,7 @@ function ShroudOfRebirth.GetEffectiveTotalHp(player)
     local hearts = math.max(0, safeNumMethod(player, "GetHearts", 0))
     local soulHearts = math.max(0, safeNumMethod(player, "GetSoulHearts", 0))
     local boneHearts = math.max(0, safeNumMethod(player, "GetBoneHearts", 0))
-    local maxHearts = math.max(0, safeNumMethod(player, "GetMaxHearts", 0))
-    local redInBone = math.max(0, hearts - maxHearts)
-    local filledBoneHearts = math.ceil(redInBone / 2)
-    local emptyBoneHearts = math.max(0, boneHearts - filledBoneHearts)
-    return hearts + soulHearts + emptyBoneHearts
+    return hearts + soulHearts + boneHearts
 end
 
 -- Callbacks
@@ -510,6 +506,18 @@ local function onPrePlayerTakeDmg(_, player, amount, damageFlags, _source, _coun
     end
     if not isFinite(amount) or amount <= 0 or isFakeDamage(damageFlags) then
         return nil
+    end
+    if type(player.IsInvincible) == "function" then
+        local okInv, inv = pcall(player.IsInvincible, player)
+        if okInv and inv == true then
+            return nil
+        end
+    end
+    if type(player.GetDamageCooldown) == "function" then
+        local okCd, cd = pcall(player.GetDamageCooldown, player)
+        if okCd and isFinite(cd) and cd > 0 then
+            return nil
+        end
     end
     if hasHolyMantle(player) then
         return nil

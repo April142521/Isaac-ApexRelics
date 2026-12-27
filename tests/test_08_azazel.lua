@@ -161,6 +161,8 @@ return {
             "GIANT_RED",
             "THICKER_RED",
             "BRIM_TECH",
+            "THICKER_BRIM_TECH",
+            "GIANT_BRIM_TECH",
         }
         for _, vName in ipairs(variantNames) do
             local env = setupEnv({ moveSpeed = 1.0 })
@@ -177,12 +179,22 @@ return {
                 "Expected speed boost cleared after variant " .. vName .. " ended")
         end
 
-        -- Non-Brimstone variant (ELECTRIC) ignored
+        -- Non-Brimstone variants (ELECTRIC, SHOOP) ignored for dash speed AND Infernal Marks
         local env = setupEnv({ moveSpeed = 1.0 })
         local p = env.player
-        T.SpawnLaser(LaserVariant.ELECTRIC, p.Position, 0, p, { timeout = 10 })
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(340, 220), 200)
+        local elec = T.SpawnLaser(LaserVariant.ELECTRIC, p.Position, 0, p, { timeout = 10 })
+        local shoop = T.SpawnLaser(LaserVariant.SHOOP, p.Position, 0, p, { timeout = 10 })
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
         assert(approxEqual(p.MoveSpeed, 1.0), "Non-Brimstone laser variant must not activate dash speed")
+
+        T.TriggerLaserCollision(elec, foe)
+        T.TriggerLaserCollision(shoop, foe)
+        foe:TakeDamage(5, DamageFlag.DAMAGE_LASER, { Entity = elec }, 0)
+        foe:TakeDamage(5, DamageFlag.DAMAGE_LASER, { Entity = shoop }, 0)
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, foe.Type, foe, 5, DamageFlag.DAMAGE_LASER, { Entity = p }, 0, { Entity = elec })
+        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, foe.Type, foe, 5, DamageFlag.DAMAGE_LASER, { Entity = p }, 0, { Entity = shoop })
+        assert(env.Wings.GetMarkedCount() == 0, "Non-Brimstone lasers must NEVER stamp Infernal Marks")
     end,
 
     test_brimstone_hits_stamp_infernal_marks_expire_and_render = function()
@@ -284,6 +296,9 @@ return {
         for _, c in ipairs(chains) do
             assert(c.Variant == LaserVariant.THICK_RED, "Chain beam must use LaserVariant.THICK_RED")
             assert(c.Timeout == 12, "Chain beam timeout must be 12, got " .. tostring(c.Timeout))
+            assert(c.DisableFollowParent == true, "Chain beam must set DisableFollowParent = true")
+            assert(c.ParentOffset ~= nil and c.ParentOffset.X == 0 and c.ParentOffset.Y == 0,
+                "Chain beam must reset ParentOffset to Vector.Zero")
             assert(approxEqual(c.CollisionDamage, p.Damage * 1.15),
                 "Chain beam CollisionDamage must be player.Damage * 1.15, got " .. tostring(c.CollisionDamage))
             assert(c:GetData().ApexGehennaChain == true, "Chain beam must carry ApexGehennaChain = true")

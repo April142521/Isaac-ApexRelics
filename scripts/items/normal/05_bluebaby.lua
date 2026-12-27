@@ -68,7 +68,6 @@ local fallbackRelicData = {}
 
 local inAsphyxiaDamage = false
 local inGuardianDamage = false
-local inFlyDamage = false
 
 local function isFinite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
@@ -353,7 +352,6 @@ local function resetRoomState(baselineReady)
     roomBaselineReady = baselineReady == true
     inAsphyxiaDamage = false
     inGuardianDamage = false
-    inFlyDamage = false
 end
 
 local function isPoopGrid(grid)
@@ -931,7 +929,7 @@ local function onEvaluateCacheTearFlag(_, player, cacheFlag)
 end
 
 local function onEntityTakeDmg(_, entity, amount, damageFlags, source, countdown)
-    if inAsphyxiaDamage or inGuardianDamage or inFlyDamage then
+    if inAsphyxiaDamage or inGuardianDamage then
         return nil
     end
     if source == nil or source.Entity == nil then
@@ -980,15 +978,10 @@ local function onEntityTakeDmg(_, entity, amount, damageFlags, source, countdown
             spawnFrostShards(owner, entity.Position, srcEnt.Velocity)
         end
 
-        if isFinite(amount) and amount > 0 and type(entity.TakeDamage) == "function" then
+        if isFinite(amount) and amount > 0 then
             local stacks = math.min(MAX_SOUL_SCALING_STACKS, soulCount)
             local bonusMult = 1.0 + FLY_BONUS_DMG_PER_SOUL * stacks
-            inFlyDamage = true
-            local ok = pcall(entity.TakeDamage, entity, amount * bonusMult, damageFlags or 0, source, countdown or 0)
-            inFlyDamage = false
-            if ok then
-                return false
-            end
+            return { Damage = amount * bonusMult }
         end
         return nil
     end

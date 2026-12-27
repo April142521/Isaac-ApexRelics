@@ -624,7 +624,7 @@ local function installEnums(profile)
         COLLECTIBLE_SPIDER_BITE = 89,
         COLLECTIBLE_COMMON_COLD = 103,
         COLLECTIBLE_D6 = 105,
-        COLLECTIBLE_MOMS_CONTACT = 110,
+        COLLECTIBLE_MOMS_CONTACTS = 110,
         COLLECTIBLE_BRIMSTONE = 118,
         COLLECTIBLE_RAZOR_BLADE = 126,
         COLLECTIBLE_PRAYER_CARD = 146,
@@ -907,6 +907,15 @@ local function installEnums(profile)
         SOUND_EXPLOSION_STRONG = 29,
         SOUND_DEVILROOM_APPEAR = 27,
         SOUND_ANGEL_ROOM = 28,
+    }
+
+    _G.PillColor = {
+        PILL_NULL = 0,
+        PILL_BLUE_BLUE = 1,
+        PILL_WHITE_BLUE = 2,
+        PILL_ORANGE_ORANGE = 3,
+        PILL_GOLD = 14,
+        PILL_GIANT_FLAG = 2048,
     }
 
     _G.Card = {
@@ -1501,7 +1510,11 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:DischargeActiveItem(slot) self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] = 0 end
     function EntityPlayerMT:GetEffects() return self._effects end
     function EntityPlayerMT:HasInvincibility() return self._invulnFrames > 0 end
+    function EntityPlayerMT:IsInvincible() return self._invincible == true or (self._invulnFrames or 0) > 0 end
+    function EntityPlayerMT:GetDamageCooldown() return self._damageCooldown ~= nil and self._damageCooldown or (self._invulnFrames or 0) end
     function EntityPlayerMT:SetMinDamageCooldown(frames) self._invulnFrames = math.max(self._invulnFrames, frames or 0) end
+    function EntityPlayerMT:GetPill(slot) return self._pills[slot or 0] or 0 end
+    function EntityPlayerMT:SetPill(slot, color) self._pills[slot or 0] = color or 0 end
     function EntityPlayerMT:GetCard(slot) return self._cards[slot or 0] or 0 end
     function EntityPlayerMT:AddCard(cardId) self._cards[0] = cardId end
     function EntityPlayerMT:SetCard(slot, cardId) self._cards[slot or 0] = cardId or 0 end
@@ -1697,16 +1710,32 @@ function MockIsaac.Reset(profile)
         setStatus(self, "charmed", EntityFlag.FLAG_CHARM, { source = source, duration = duration or 0 })
     end
     function EntityNPCMT:TakeDamage(amount, flags, source, countdown)
-        self._lastDamageAmount = amount or 0
-        self._lastDamageFlags = flags or 0
+        local dmgAmount = amount or 0
+        local dmgFlags = flags or 0
+        local dmgCountdown = countdown or 0
+        self._lastDamageAmount = dmgAmount
+        self._lastDamageFlags = dmgFlags
         self._lastDamageSource = source
-        self._lastDamageCountdown = countdown or 0
-        local res = MockIsaac.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, self.Type, self, amount or 0, flags or 0, source, countdown or 0)
+        self._lastDamageCountdown = dmgCountdown
+        local res = MockIsaac.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, self.Type, self, dmgAmount, dmgFlags, source, dmgCountdown)
         if res == false then
             return false
+        elseif type(res) == "table" then
+            if res.Damage ~= nil then
+                dmgAmount = res.Damage
+            end
+            if res.DamageFlags ~= nil then
+                dmgFlags = res.DamageFlags
+            end
+            if res.DamageCountdown ~= nil then
+                dmgCountdown = res.DamageCountdown
+            end
+            self._lastDamageAmount = dmgAmount
+            self._lastDamageFlags = dmgFlags
+            self._lastDamageCountdown = dmgCountdown
         end
-        self.HitPoints = math.max(0, self.HitPoints - (amount or 0))
-        MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, self.Type, self, amount or 0, flags or 0, source, countdown or 0)
+        self.HitPoints = math.max(0, self.HitPoints - dmgAmount)
+        MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, self.Type, self, dmgAmount, dmgFlags, source, dmgCountdown)
         if self.HitPoints <= 0 and not self._dead then
             self:Kill()
         end
@@ -2322,6 +2351,9 @@ function MockIsaac.CreatePlayer(playerType, opts)
         _activeItems = opts.activeItems or {},
         _activeCharges = opts.activeCharges or {},
         _cards = opts.cards or {},
+        _pills = opts.pills or {},
+        _invincible = opts.invincible == true,
+        _damageCooldown = opts.damageCooldown,
         _bagContent = (function()
             local copy = {}
             if type(opts.bagContent) == "table" then
@@ -2589,6 +2621,39 @@ end
 function MockIsaac.FireCallback(callbackId, param, ...)
     local list = state.callbacks[callbackId]
     if not list then
+        return nil
+    end
+    if callbackId == ModCallbacks.MC_ENTITY_TAKE_DMG then
+        local n = select("#", ...)
+        local args = { ... }
+        local modified = false
+        local outTable = nil
+        for _, entry in ipairs(list) do
+            if entry.param == nil or param == nil or entry.param == param then
+                local res = entry.fn(entry.mod, table.unpack(args, 1, n))
+                if res == false then
+                    return false
+                elseif type(res) == "table" then
+                    modified = true
+                    outTable = outTable or {}
+                    if res.Damage ~= nil then
+                        args[2] = res.Damage
+                        outTable.Damage = res.Damage
+                    end
+                    if res.DamageFlags ~= nil then
+                        args[3] = res.DamageFlags
+                        outTable.DamageFlags = res.DamageFlags
+                    end
+                    if res.DamageCountdown ~= nil then
+                        args[5] = res.DamageCountdown
+                        outTable.DamageCountdown = res.DamageCountdown
+                    end
+                end
+            end
+        end
+        if modified then
+            return outTable
+        end
         return nil
     end
     local invokeAll = (callbackId == ModCallbacks.MC_EVALUATE_CACHE)

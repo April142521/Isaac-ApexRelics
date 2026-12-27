@@ -53,9 +53,7 @@ local UtilsRef = defaultUtils
 
 local markedTraitors = {}
 local killedTraitors = {}
-local overriddenAutoUpdate = {}
 local fallbackRelicData = {}
-local inCritDamage = false
 
 local function isFinite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
@@ -198,6 +196,14 @@ local function getOrigPricesMap(player)
     return data.origPrices
 end
 
+local function getOverriddenAutoUpdateMap(player)
+    local data = getRelicData(player)
+    if type(data.overriddenAutoUpdate) ~= "table" then
+        data.overriddenAutoUpdate = {}
+    end
+    return data.overriddenAutoUpdate
+end
+
 local function getPlayerCoins(player)
     if player == nil or type(player.GetNumCoins) ~= "function" then
         return 0
@@ -312,13 +318,12 @@ end
 local function resetRoomState()
     markedTraitors = {}
     killedTraitors = {}
-    overriddenAutoUpdate = {}
-    inCritDamage = false
 end
 
 local function clearFloorState()
     fallbackRelicData.floorRegicideStacks = 0
     fallbackRelicData.origPrices = {}
+    fallbackRelicData.overriddenAutoUpdate = {}
 
     local game = getGame()
     if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
@@ -331,6 +336,7 @@ local function clearFloorState()
             local data = getRelicData(p)
             data.floorRegicideStacks = 0
             data.origPrices = {}
+            data.overriddenAutoUpdate = {}
             if hasThirtyPieces(p) then
                 refreshPlayerDamage(p)
             end
@@ -441,20 +447,21 @@ local function syncDealPedestal(pickup, holder, room)
         return
     end
 
+    local overridden = getOverriddenAutoUpdateMap(holder)
     if getPlayerCoins(holder) >= coinPrice then
         if pickup.Price ~= coinPrice then
             pickup.Price = coinPrice
         end
         if pickup.AutoUpdatePrice == true then
-            overriddenAutoUpdate[seedKey] = true
+            overridden[seedKey] = true
             pickup.AutoUpdatePrice = false
         end
     else
         if pickup.Price ~= origPrice then
             pickup.Price = origPrice
         end
-        if overriddenAutoUpdate[seedKey] then
-            overriddenAutoUpdate[seedKey] = nil
+        if overridden[seedKey] then
+            overridden[seedKey] = nil
             pickup.AutoUpdatePrice = true
         end
     end
@@ -751,7 +758,10 @@ local function onPostPickupShopPurchase(_, pickup, player, moneySpent)
     if not hasThirtyPieces(player) then
         return
     end
-    if PickupPrice ~= nil and moneySpent == PickupPrice.PRICE_FREE then
+    if PickupVariant == nil or pickup == nil or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return
+    end
+    if moneySpent == 0 or (PickupPrice ~= nil and moneySpent == PickupPrice.PRICE_FREE) then
         return
     end
 
@@ -759,19 +769,18 @@ local function onPostPickupShopPurchase(_, pickup, player, moneySpent)
     local deals = isFinite(data.betrayalDeals) and math.max(0, math.floor(data.betrayalDeals)) or 0
     data.betrayalDeals = deals + 1
 
-    if pickup ~= nil and type(data.origPrices) == "table" then
-        local seedKey = getPickupSeedKey(pickup)
+    local seedKey = getPickupSeedKey(pickup)
+    if type(data.origPrices) == "table" then
         data.origPrices[seedKey] = nil
-        overriddenAutoUpdate[seedKey] = nil
+    end
+    if type(data.overriddenAutoUpdate) == "table" then
+        data.overriddenAutoUpdate[seedKey] = nil
     end
 
     syncRoomDealPedestals(player, pickup)
 end
 
-local function onEntityTakeDmg(_, entity, amount, damageFlags, source, countdown)
-    if inCritDamage then
-        return nil
-    end
+local function onEntityTakeDmg(_, entity, amount, _damageFlags, source, _countdown)
     if not isFinite(amount) or amount <= 0 then
         return nil
     end
@@ -790,17 +799,7 @@ local function onEntityTakeDmg(_, entity, amount, damageFlags, source, countdown
         return nil
     end
 
-    if type(entity.TakeDamage) ~= "function" then
-        return nil
-    end
-
-    inCritDamage = true
-    local ok = pcall(entity.TakeDamage, entity, amount * critMult, damageFlags or 0, source, countdown or 0)
-    inCritDamage = false
-    if ok then
-        return false
-    end
-    return nil
+    return { Damage = amount * critMult }
 end
 
 local function onPostDevilCalculate(_, chance)

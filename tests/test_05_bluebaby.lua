@@ -499,6 +499,23 @@ return {
         foe:TakeDamage(10.0, 0, { Entity = fly }, 0)
         assert(approxEqual(hpBeforeCap - foe.HitPoints, 24.4),
             "BLUE_FLY damage mult must cap at 2.44x (12 souls), got " .. tostring(hpBeforeCap - foe.HitPoints))
+
+        -- In-place REPENTOGON table return: single MC_ENTITY_TAKE_DMG dispatch & later cancel stops damage
+        local flyPreHits = 0
+        local cancelFly = true
+        env.mod:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, function(_, ent)
+            if ent == foe then
+                flyPreHits = flyPreHits + 1
+                if cancelFly then
+                    return false
+                end
+            end
+            return nil
+        end)
+        local hpBeforeCancel = foe.HitPoints
+        assert(foe:TakeDamage(10.0, 0, { Entity = fly }, 0) == false, "Later cancel must stop blue-fly scaled damage")
+        assert(flyPreHits == 1, "BLUE_FLY scaling must NOT re-dispatch MC_ENTITY_TAKE_DMG, got " .. tostring(flyPreHits))
+        assert(approxEqual(foe.HitPoints, hpBeforeCancel), "Cancelled blue-fly hit must deal 0 damage")
     end,
 
     test_guardian_rehits_after_20_frame_cooldown = function()
