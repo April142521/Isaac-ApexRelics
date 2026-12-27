@@ -180,6 +180,7 @@ return {
         local rejectedIds = {
             0,
             -1,
+            99999,
             env.relic.itemId,
             isaacRelic.itemId,
             QUEST_ID,
@@ -408,5 +409,29 @@ return {
         end
         T.FireCallback(ModCallbacks.MC_POST_PLAYER_RENDER, player.Variant, player, Vector(0, 0))
         T.FireCallback(ModCallbacks.MC_POST_PLAYER_RENDER, player.Variant, player, nil)
+    end,
+
+    test_wisp_removal_is_ignored_on_rep_plus = function()
+        local env = setupEnv()
+        local player = env.player
+
+        -- REPENTOGON v1.1.1+ / Rep+ 4th arg isWisp == true must not imprint or grant Echo Cores
+        T.FireCallback(ModCallbacks.MC_POST_TRIGGER_COLLECTIBLE_REMOVED, Q4_ID, player, Q4_ID, false, true)
+        resetBaseStatsAndEval(player)
+
+        local data = env.SaveManager.GetRelicData(player, "t_isaac")
+        assert((data.imprintCount or 0) == 0, "Wisp removal (isWisp=true) must not increment imprintCount")
+        assert((data.echoCores or 0) == 0, "Wisp removal (isWisp=true) must not grant Echo Cores")
+        assert(data.imprintedIds == nil or data.imprintedIds[tostring(Q4_ID)] == nil, "Wisp removal must not record ID")
+        assert(player.Damage == 3.5 and player.MaxFireDelay == 10 and player.Luck == 0, "Wisp removal must not modify stats")
+
+        -- Real passive removal (isWisp=false) must imprint normally
+        T.FireCallback(ModCallbacks.MC_POST_TRIGGER_COLLECTIBLE_REMOVED, Q4_ID, player, Q4_ID, false, false)
+        resetBaseStatsAndEval(player)
+
+        data = env.SaveManager.GetRelicData(player, "t_isaac")
+        assert(data.imprintCount == 1, "Non-wisp removal (isWisp=false) must imprint normally")
+        assert(data.echoCores == 1, "Non-wisp Q4 removal must grant 1 Echo Core")
+        assert(data.imprintedIds[tostring(Q4_ID)] == true, "Non-wisp Q4 removal must record string key")
     end,
 }

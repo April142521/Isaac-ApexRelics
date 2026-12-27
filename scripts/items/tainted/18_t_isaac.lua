@@ -280,6 +280,9 @@ local function isEligibleEvictedItem(itemId)
         return false, nil
     end
     local cfg = getItemConfigEntry(itemId)
+    if cfg == nil then
+        return false, nil
+    end
     if isQuestConfig(cfg) then
         return false, nil
     end
@@ -470,7 +473,10 @@ local function resetRuntimeState()
     lastSpriteUpdateFrame = -1
 end
 
-local function onPostTriggerCollectibleRemoved(_, player, itemId)
+local function onPostTriggerCollectibleRemoved(_, player, itemId, _removeFromPlayerForm, isWisp)
+    if isWisp == true then
+        return
+    end
     if not hasEchoingChest(player) then
         return
     end
