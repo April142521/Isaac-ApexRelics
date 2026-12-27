@@ -80,6 +80,7 @@ local PoolManager = require("scripts.core.pool_manager")
 local AltarManager = require("scripts.core.altar_manager")
 local EIDIntegration = require("scripts.core.eid_integration")
 local MCMConfig = require("scripts.core.mcm_config")
+local Utils = require("scripts.core.utils")
 
 local ctx = {
     Compat = Compat,
@@ -87,6 +88,7 @@ local ctx = {
     SaveManager = SaveManager,
     Q5Vfx = Q5Vfx,
     PoolManager = PoolManager,
+    Utils = Utils,
 }
 
 local registeredModules = {}

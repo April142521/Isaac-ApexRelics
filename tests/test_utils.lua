@@ -1,0 +1,342 @@
+local T = require("tests.mock_isaac")
+
+local function loadFresh(moduleName)
+    package.loaded[moduleName] = nil
+    return require(moduleName)
+end
+
+local function approxEqual(a, b, eps)
+    return math.abs(a - b) <= (eps or 1e-4)
+end
+
+return {
+    test_get_ptr_hash_and_entity_key_uniqueness = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        assert(Utils.GetPtrHash(nil) == 0, "Expected GetPtrHash(nil) == 0")
+        assert(Utils.GetEntityKey(nil) == "0:0", "Expected GetEntityKey(nil) == '0:0'")
+
+        local e1 = { Index = 10, InitSeed = 1001 }
+        local e2 = { Index = 10, InitSeed = 1002 }
+        local e3 = { Index = 11, InitSeed = 1001 }
+
+        assert(Utils.GetPtrHash(e1) == 10)
+        assert(Utils.GetEntityKey(e1) == "10:1001")
+        assert(Utils.GetEntityKey(e1) ~= Utils.GetEntityKey(e2), "Same Index with different InitSeed must differ")
+        assert(Utils.GetEntityKey(e1) ~= Utils.GetEntityKey(e3), "Different Index with same InitSeed must differ")
+
+        -- Composite key works with real mock entities too
+        local n1 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(100, 100), 20)
+        local n2 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(120, 100), 20)
+        assert(Utils.GetEntityKey(n1) ~= Utils.GetEntityKey(n2))
+    end,
+
+    test_is_hostile_enemy_filters_dead_friendly_and_non_vulnerable = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local pickup = T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(100, 100))
+        local tear = T.SpawnTear(Vector(100, 100), Vector(1, 0), player)
+        local hostile = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(200, 200), 20)
+        local friendly = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(220, 200), 20, {
+            entityFlags = EntityFlag.FLAG_FRIENDLY,
+        })
+        local dead = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(240, 200), 20)
+        dead:Kill()
+        local removed = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(260, 200), 20)
+        removed:Remove()
+        local invuln = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(280, 200), 20)
+        invuln.IsVulnerableEnemy = function() return false end
+        local inactive = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(300, 200), 20)
+        inactive.IsActiveEnemy = function() return false end
+
+        assert(Utils.IsHostileEnemy(nil) == false)
+        assert(Utils.IsHostileEnemy(player) == false)
+        assert(Utils.IsHostileEnemy(pickup) == false)
+        assert(Utils.IsHostileEnemy(tear) == false)
+        assert(Utils.IsHostileEnemy(hostile) == true, "Expected living vulnerable enemy to be hostile")
+        assert(Utils.IsHostileEnemy(friendly) == false, "Expected FLAG_FRIENDLY enemy to be excluded")
+        assert(Utils.IsHostileEnemy(dead) == false, "Expected dead enemy to be excluded")
+        assert(Utils.IsHostileEnemy(removed) == false, "Expected removed enemy to be excluded")
+        assert(Utils.IsHostileEnemy(invuln) == false, "Expected non-vulnerable enemy to be excluded")
+        assert(Utils.IsHostileEnemy(inactive) == false, "Expected inactive enemy to be excluded")
+    end,
+
+    test_clear_enemy_projectiles_removes_only_hostile_in_radius_without_die = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local center = Vector(320, 280)
+        local p1 = T.SpawnProjectile(Vector(350, 280), Vector(-1, 0), nil)
+        local p2 = T.SpawnProjectile(Vector(290, 280), Vector(1, 0), nil)
+        local pFar = T.SpawnProjectile(Vector(500, 280), Vector(-1, 0), nil)
+        local pCantHit = T.SpawnProjectile(Vector(330, 280), Vector(0, 1), nil, {
+            projectileFlags = ProjectileFlags.CANT_HIT_PLAYER,
+        })
+        local pFriendly = T.SpawnProjectile(Vector(310, 280), Vector(0, -1), nil, {
+            entityFlags = EntityFlag.FLAG_FRIENDLY,
+        })
+
+        local removedCount = Utils.ClearEnemyProjectiles(center, 80)
+        assert(removedCount == 2, "Expected 2 hostile projectiles removed, got " .. tostring(removedCount))
+        assert(not p1:Exists() and p1._dieCalls == 0, "Projectile 1 must be deleted via Remove(), not Die()")
+        assert(not p2:Exists() and p2._dieCalls == 0, "Projectile 2 must be deleted via Remove(), not Die()")
+        assert(pFar:Exists(), "Out-of-radius projectile must remain")
+        assert(pCantHit:Exists(), "CANT_HIT_PLAYER projectile must be spared")
+        assert(pFriendly:Exists(), "FLAG_FRIENDLY projectile must be spared")
+    end,
+
+    test_add_flat_tears_formula_floor_and_never_slows_fast_builds = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local p = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { maxFireDelay = 10 })
+        Utils.AddFlatTears(p, 1.0)
+        local expectedTps = (30.0 / 11.0) + 1.0
+        local expectedDelay = (30.0 / expectedTps) - 1.0
+        assert(approxEqual(p.MaxFireDelay, expectedDelay, 1e-4), "Expected MaxFireDelay " .. expectedDelay .. ", got " .. tostring(p.MaxFireDelay))
+
+        -- Extreme bonus clamps strictly at -0.75
+        Utils.AddFlatTears(p, 500.0)
+        assert(approxEqual(p.MaxFireDelay, -0.75, 1e-6), "Expected floor clamp at -0.75, got " .. tostring(p.MaxFireDelay))
+
+        -- Faster-than-cap build (>120 TPS, MaxFireDelay = -0.9) is NEVER slowed
+        local fast = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { maxFireDelay = -0.9 })
+        Utils.AddFlatTears(fast, 5.0)
+        assert(approxEqual(fast.MaxFireDelay, -0.9, 1e-6), "Must never slow faster builds")
+
+        -- Zero/negative/nil flatTps is a no-op
+        local steady = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { maxFireDelay = 8 })
+        Utils.AddFlatTears(steady, 0)
+        Utils.AddFlatTears(steady, -2)
+        Utils.AddFlatTears(steady, nil)
+        assert(steady.MaxFireDelay == 8)
+    end,
+
+    test_safe_spawn_tear_sets_airborne_height_and_stats = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local pos = Vector(200, 220)
+        local vel = Vector(8, -2)
+        local tear = Utils.SafeSpawnTear(player, TearVariant.STONE, pos, vel, 12.5, 1.4)
+
+        assert(tear ~= nil and tear:Exists(), "Expected spawned tear")
+        assert(tear.Variant == TearVariant.STONE)
+        assert(tear.Height == -23.75, "Expected airborne Height == -23.75, got " .. tostring(tear.Height))
+        assert(tear.FallingSpeed == 0, "Expected FallingSpeed == 0, got " .. tostring(tear.FallingSpeed))
+        assert(tear.CollisionDamage == 12.5)
+        assert(tear.Scale == 1.4)
+        assert(tear.SpawnerEntity == player)
+        assert(tear.Position.X == 200 and tear.Position.Y == 220)
+        assert(tear.Velocity.X == 8 and tear.Velocity.Y == -2)
+    end,
+
+    test_screen_render_pos_and_water_reflect_pass = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+        local room = Game():GetRoom()
+
+        T.SetRenderScrollOffset(Vector(15, 25))
+        local pos = Utils.GetScreenRenderPos(room, Vector(200, 150), Vector(5, -10))
+        assert(pos ~= nil)
+        assert(pos.X == 190 and pos.Y == 115, "Expected (200+5-15, 150-10-25) == (190, 115), got " .. tostring(pos))
+
+        T.SetRenderMode(RenderMode.RENDER_NORMAL)
+        assert(Utils.IsWaterReflectPass(room) == false)
+        T.SetRenderMode(RenderMode.RENDER_WATER_REFLECT)
+        assert(Utils.IsWaterReflectPass(room) == true)
+        assert(Utils.IsWaterReflectPass(nil) == false)
+    end,
+
+    test_play_sound_and_has_relic = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Registry = loadFresh("scripts.core.registry")
+        local Utils = loadFresh("scripts.core.utils")
+        Registry.ResolveItemIds()
+
+        Utils.PlaySound(SoundEffect.SOUND_HOLY, 0.8, 1.2)
+        Utils.PlaySound(0, 1, 1)
+        Utils.PlaySound(-1, 1, 1)
+        Utils.PlaySound(nil, 1, 1)
+        local played = T.GetSfxPlayed()
+        assert(#played == 1)
+        assert(played[1].id == SoundEffect.SOUND_HOLY)
+        assert(approxEqual(played[1].volume, 0.8, 1e-6))
+        assert(approxEqual(played[1].pitch, 1.2, 1e-6))
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local hasBefore, defBefore = Utils.HasRelic(player, "isaac", Registry)
+        assert(hasBefore == false and defBefore == nil)
+
+        local isaacDef = Registry.GetByKey("isaac")
+        player:AddCollectible(isaacDef.itemId, 0, true)
+        local hasAfter, defAfter = Utils.HasRelic(player, "isaac", Registry)
+        assert(hasAfter == true and defAfter == isaacDef)
+
+        local hasMissing, defMissing = Utils.HasRelic(player, "nonexistent", Registry)
+        assert(hasMissing == false and defMissing == nil)
+    end,
+
+    test_mock_enums_and_unique_callbacks = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+
+        -- EntityFlag parity
+        assert(EntityFlag.FLAG_FREEZE == (1 << 5))
+        assert(EntityFlag.FLAG_POISON == (1 << 6))
+        assert(EntityFlag.FLAG_SLOW == (1 << 7))
+        assert(EntityFlag.FLAG_CHARM == (1 << 8))
+        assert(EntityFlag.FLAG_CONFUSION == (1 << 9))
+        assert(EntityFlag.FLAG_MIDAS_FREEZE == (1 << 10))
+        assert(EntityFlag.FLAG_FEAR == (1 << 11))
+        assert(EntityFlag.FLAG_BURN == (1 << 12))
+        assert(EntityFlag.FLAG_BLEED_OUT == (1 << 27))
+        assert(EntityFlag.FLAG_WEAKNESS == (1 << 28))
+        assert(EntityFlag.FLAG_FRIENDLY == (1 << 29))
+
+        -- Variants & prices
+        assert(TearVariant.BLUE == 0 and TearVariant.BLOOD == 1 and TearVariant.SCHYTHE == 8 and TearVariant.COIN == 20 and TearVariant.STONE == 22)
+        assert(FamiliarVariant.DEAD_BIRD == 14 and FamiliarVariant.FLY_ORBITAL == 33 and FamiliarVariant.BLUE_FLY == 43)
+        assert(PickupPrice.PRICE_ONE_HEART == -1 and PickupPrice.PRICE_TWO_HEARTS == -2 and PickupPrice.PRICE_FREE == -1000)
+        assert(LaserVariant.THICK_RED == 1 and LaserVariant.THIN_RED == 2 and LaserVariant.GIANT_RED == 6 and LaserVariant.BRIM_TECH == 9 and LaserVariant.THICKER_RED == 11)
+        assert(SlotVariant.SLOT_MACHINE == 1 and SlotVariant.BLOOD_DONATION_MACHINE == 2 and SlotVariant.SHOP_RESTOCK_MACHINE == 10 and SlotVariant.BATTERY_BUM == 13 and SlotVariant.CRANE_GAME == 16 and SlotVariant.ROTTEN_BEGGAR == 18)
+        assert(EffectVariant.BLOOD_EXPLOSION == 2 and EffectVariant.ROCK_PARTICLE == 4 and EffectVariant.POOF01 == 15 and EffectVariant.CRACK_THE_SKY == 19 and EffectVariant.CREEP_RED == 22 and EffectVariant.PLAYER_CREEP_HOLYWATER_TRAIL == 54 and EffectVariant.DICE_FLOOR == 76)
+
+        -- Verified vanilla items / cards / tear flags / pills
+        assert(CollectibleType.COLLECTIBLE_BLOODY_LUST == 157)
+        assert(CollectibleType.COLLECTIBLE_HEAD_OF_THE_KEEPER == 429)
+        assert(CollectibleType.COLLECTIBLE_OCULAR_RIFT == 606)
+        assert(CollectibleType.COLLECTIBLE_KNOCKOUT_DROPS == 637)
+        assert(Card.CARD_HIGH_PRIESTESS == 3 and Card.CARD_REVERSE_WHEEL_OF_FORTUNE == 66)
+        assert(TearFlags.TEAR_EXPLOSIVE == (1 << 12) and TearFlags.TEAR_BURN == (1 << 22))
+        assert(PillEffect.PILLEFFECT_HEALTH_DOWN == 6 and PillEffect.PILLEFFECT_HEALTH_UP == 7 and PillEffect.PILLEFFECT_POWER == 36)
+
+        -- All ModCallbacks values must be unique (no silent ID collisions)
+        local seen = {}
+        local requiredCallbacks = {
+            "MC_POST_ENTITY_TAKE_DMG",
+            "MC_POST_PLAYER_ADD_HEARTS",
+            "MC_PRE_USE_PILL",
+            "MC_GET_SHOP_ITEM_PRICE",
+            "MC_POST_PICKUP_SHOP_PURCHASE",
+            "MC_POST_DEVIL_CALCULATE",
+            "MC_POST_SLOT_UPDATE",
+            "MC_POST_GRID_ENTITY_POOP_UPDATE",
+            "MC_POST_GRID_ENTITY_SPAWN",
+            "MC_POST_FIRE_BRIMSTONE",
+            "MC_POST_LASER_COLLISION",
+            "MC_PRE_LASER_UPDATE",
+            "MC_PRE_PLAYER_REVIVE",
+            "MC_TRIGGER_PLAYER_DEATH_POST_CHECK_REVIVES",
+            "MC_POST_TEAR_DEATH",
+        }
+        for _, name in ipairs(requiredCallbacks) do
+            assert(type(ModCallbacks[name]) == "number", "Missing ModCallbacks." .. name)
+        end
+        for name, id in pairs(ModCallbacks) do
+            assert(seen[id] == nil, "Duplicate ModCallbacks ID " .. tostring(id) .. " for " .. name .. " and " .. tostring(seen[id]))
+            seen[id] = name
+        end
+    end,
+
+    test_mock_helpers_laser_slot_poop_pill_card_flies_statuses_and_triggers = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local mod = RegisterMod("UtilsTestMod", 1)
+        local events = {}
+
+        mod:AddCallback(ModCallbacks.MC_POST_SLOT_UPDATE, function(_, slot) events.slot = slot end)
+        mod:AddCallback(ModCallbacks.MC_POST_FIRE_BRIMSTONE, function(_, laser) events.brim = laser end)
+        mod:AddCallback(ModCallbacks.MC_POST_LASER_COLLISION, function(_, laser, collider) events.laserCol = { laser, collider } end)
+        mod:AddCallback(ModCallbacks.MC_POST_GRID_ENTITY_POOP_UPDATE, function(_, poop) events.poop = poop end)
+        mod:AddCallback(ModCallbacks.MC_POST_GRID_ENTITY_SPAWN, function(_, grid) events.gridSpawn = grid end)
+        mod:AddCallback(ModCallbacks.MC_PRE_PLAYER_REVIVE, function(_, p) events.preRevive = p end)
+        mod:AddCallback(ModCallbacks.MC_POST_PLAYER_REVIVE, function(_, p) events.postRevive = p end)
+        mod:AddCallback(ModCallbacks.MC_POST_PICKUP_SHOP_PURCHASE, function(_, pk, p, spent) events.purchase = { pk, p, spent } end)
+        mod:AddCallback(ModCallbacks.MC_POST_DEVIL_CALCULATE, function(_, chance) events.devilChance = chance; return 0.75 end)
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_CAIN)
+        local npc = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(250, 200), 50, { isBoss = true })
+        assert(npc:IsBoss() == true)
+
+        -- Laser + EntityLaser.ShootAngle
+        local l1 = T.SpawnLaser(LaserVariant.THICK_RED, player.Position, 0, player, { timeout = 12 })
+        local l2 = EntityLaser.ShootAngle(LaserVariant.THIN_RED, player.Position, 90, 15, Vector.Zero, player)
+        assert(l1:Exists() and l2:Exists() and l2.Angle == 90 and l2.Timeout == 15)
+        T.TriggerBrimstone(l1)
+        T.TriggerLaserCollision(l1, npc)
+        assert(events.brim == l1)
+        assert(events.laserCol[1] == l1 and events.laserCol[2] == npc)
+
+        -- Slot
+        local slot = T.SpawnSlot(SlotVariant.SLOT_MACHINE, Vector(300, 300))
+        assert(slot:Exists() and slot.Variant == SlotVariant.SLOT_MACHINE)
+        T.TriggerSlotUpdate(slot)
+        assert(events.slot == slot)
+
+        -- Poop + DestroyGrid
+        local room = Game():GetRoom()
+        local poop = T.AddPoop(Vector(160, 200))
+        assert(poop ~= nil and events.gridSpawn == poop)
+        T.TriggerPoopUpdate(poop)
+        assert(events.poop == poop)
+        assert(room:DestroyGrid(poop:GetGridIndex(), true) == true)
+        assert(poop.State == 1000)
+
+        -- Shop / Devil / Revive triggers
+        local shopItem = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(320, 260), { price = 15 })
+        assert(shopItem.Price == 15)
+        T.TriggerShopPurchase(shopItem, player, 15)
+        assert(events.purchase[1] == shopItem and events.purchase[2] == player and events.purchase[3] == 15)
+        assert(T.TriggerDevilCalculate(0.5) == 0.75 and events.devilChance == 0.5)
+        assert(T.TriggerPlayerRevive(player) == true and events.preRevive == player and events.postRevive == player)
+
+        -- Blue flies
+        player:AddBlueFlies(3, player.Position, npc)
+        assert(player:GetNumBlueFlies() == 3)
+
+        -- Status helpers
+        npc:AddFreeze(player, 30)
+        npc:AddConfusion(player, 30, false)
+        npc:AddSlowing(player, 30, 0.5, Color(1, 1, 1, 1))
+        npc:AddBurn(player, 30, 2.0)
+        npc:AddPoison(player, 30, 2.0)
+        npc:AddFear(player, 30)
+        npc:AddCharmed(player, 30)
+        assert(npc:HasEntityFlags(EntityFlag.FLAG_FREEZE))
+        assert(npc:HasEntityFlags(EntityFlag.FLAG_CONFUSION))
+        assert(npc:HasEntityFlags(EntityFlag.FLAG_SLOW))
+        assert(npc:HasEntityFlags(EntityFlag.FLAG_BURN))
+        assert(npc:HasEntityFlags(EntityFlag.FLAG_POISON))
+        assert(npc:HasEntityFlags(EntityFlag.FLAG_FEAR))
+        assert(npc:HasEntityFlags(EntityFlag.FLAG_CHARM))
+
+        -- UsePill & UseCard cancel / pass-through
+        local usePillCount, useCardCount = 0, 0
+        mod:AddCallback(ModCallbacks.MC_PRE_USE_PILL, function(_, eff)
+            if eff == PillEffect.PILLEFFECT_HEALTH_DOWN then return true end
+        end)
+        mod:AddCallback(ModCallbacks.MC_USE_PILL, function() usePillCount = usePillCount + 1 end)
+        mod:AddCallback(ModCallbacks.MC_PRE_USE_CARD, function(_, card)
+            if card == Card.CARD_TOWER then return true end
+        end)
+        mod:AddCallback(ModCallbacks.MC_USE_CARD, function() useCardCount = useCardCount + 1 end)
+
+        assert(player:UsePill(PillEffect.PILLEFFECT_HEALTH_DOWN, 1, 0) == false and usePillCount == 0)
+        assert(player:UsePill(PillEffect.PILLEFFECT_HEALTH_UP, 1, 0) == true and usePillCount == 1)
+        assert(player:UseCard(Card.CARD_TOWER, 0) == false and useCardCount == 0)
+        assert(player:UseCard(Card.CARD_HERMIT, 0) == true and useCardCount == 1)
+    end,
+
+    test_main_exposes_ctx_utils = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        package.loaded["main"] = nil
+        package.loaded["scripts.core.utils"] = nil
+        _G.ApexRelics = nil
+        local Utils = require("scripts.core.utils")
+        require("main")
+        assert(ApexRelics.Ctx ~= nil and ApexRelics.Ctx.Utils == Utils, "Expected main.lua to expose ctx.Utils")
+    end,
+}

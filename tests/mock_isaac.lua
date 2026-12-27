@@ -489,19 +489,36 @@ local function installEnums(profile)
         MC_PRE_PICKUP_RENDER = 1002,
         MC_PRE_ADD_COLLECTIBLE = 1004,
         MC_POST_ADD_COLLECTIBLE = 1005,
+        MC_POST_ENTITY_TAKE_DMG = 1006,
         MC_PRE_PLAYER_TAKE_DMG = 1008,
+        MC_POST_PLAYER_ADD_HEARTS = 1010,
         MC_POST_PLAYER_REVIVE = 1012,
         MC_PRE_PICKUP_MORPH = 1015,
         MC_POST_TRIGGER_COLLECTIBLE_REMOVED = 1020,
         MC_PRE_TRIGGER_PLAYER_DEATH = 1022,
         MC_POST_PLAYER_NEW_ROOM_TEMP_EFFECTS = 1025,
         MC_PRE_CHANGE_ROOM = 1030,
+        MC_POST_TEAR_DEATH = 1033,
         MC_PRE_ITEM_OVERLAY_SHOW = 1040,
         MC_PRE_GLOWING_HOURGLASS_LOAD = 1050,
         MC_POST_GLOWING_HOURGLASS_LOAD = 1051,
         MC_POST_GLOWING_HOURGLASS_SAVE = 1052,
+        -- Real REPENTOGON 1.0.12e ID is 1051; remapped in mock to avoid collision with MC_POST_GLOWING_HOURGLASS_LOAD.
+        MC_TRIGGER_PLAYER_DEATH_POST_CHECK_REVIVES = 1053,
         MC_PRE_USE_CARD = 1060,
+        MC_POST_PICKUP_SHOP_PURCHASE = 1062,
+        MC_PRE_USE_PILL = 1065,
+        MC_GET_SHOP_ITEM_PRICE = 1066,
         MC_PRE_PLAYER_ADD_COSTUME = 1070,
+        -- Real REPENTOGON 1.0.12e ID is 1101; remapped in mock to avoid collision with Rep+ MC_TRY_ADD_TO_BAG_OF_CRAFTING.
+        MC_POST_GRID_ENTITY_SPAWN = 1104,
+        MC_POST_SLOT_UPDATE = 1122,
+        MC_POST_DEVIL_CALCULATE = 1133,
+        MC_PRE_LASER_UPDATE = 1167,
+        MC_POST_LASER_COLLISION = 1249,
+        MC_POST_FIRE_BRIMSTONE = 1255,
+        MC_POST_GRID_ENTITY_POOP_UPDATE = 1413,
+        MC_PRE_PLAYER_REVIVE = 1481,
     }
 
     if profile == "repentance_plus" then
@@ -604,12 +621,22 @@ local function installEnums(profile)
         COLLECTIBLE_YUM_HEART = 45,
         COLLECTIBLE_CHARM_VAMPIRE = 62,
         COLLECTIBLE_BOOK_OF_REVELATIONS = 78,
+        COLLECTIBLE_SPIDER_BITE = 89,
+        COLLECTIBLE_COMMON_COLD = 103,
         COLLECTIBLE_D6 = 105,
+        COLLECTIBLE_MOMS_CONTACT = 110,
         COLLECTIBLE_BRIMSTONE = 118,
         COLLECTIBLE_RAZOR_BLADE = 126,
         COLLECTIBLE_PRAYER_CARD = 146,
+        COLLECTIBLE_TOUGH_LOVE = 150,
+        COLLECTIBLE_BLOODY_LUST = 157,
         COLLECTIBLE_POLYPHEMUS = 169,
         COLLECTIBLE_SACRED_HEART = 182,
+        COLLECTIBLE_MOMS_EYESHADOW = 200,
+        COLLECTIBLE_IRON_BAR = 201,
+        COLLECTIBLE_MOMS_PERFUME = 228,
+        COLLECTIBLE_FIRE_MIND = 257,
+        COLLECTIBLE_DARK_MATTER = 259,
         COLLECTIBLE_D100 = 283,
         COLLECTIBLE_D4 = 284,
         COLLECTIBLE_THE_JAR = 290,
@@ -619,11 +646,18 @@ local function installEnums(profile)
         COLLECTIBLE_NEGATIVE = 328,
         COLLECTIBLE_KEY_PIECE_1 = 238,
         COLLECTIBLE_KEY_PIECE_2 = 239,
+        COLLECTIBLE_HOLY_LIGHT = 374,
+        COLLECTIBLE_EXPLOSIVO = 401,
+        COLLECTIBLE_HEAD_OF_THE_KEEPER = 429,
+        COLLECTIBLE_APPLE = 443,
+        COLLECTIBLE_GHOST_PEPPER = 495,
         COLLECTIBLE_BROKEN_SHOVEL_1 = 550,
         COLLECTIBLE_BROKEN_SHOVEL_2 = 551,
+        COLLECTIBLE_OCULAR_RIFT = 606,
         COLLECTIBLE_KNIFE_PIECE_1 = 626,
         COLLECTIBLE_KNIFE_PIECE_2 = 627,
         COLLECTIBLE_DOGMA = 633,
+        COLLECTIBLE_KNOCKOUT_DROPS = 637,
         COLLECTIBLE_DADS_NOTE = 668,
         COLLECTIBLE_BOX_OF_FRIENDS = 357,
         COLLECTIBLE_INCUBUS = 360,
@@ -847,7 +881,12 @@ local function installEnums(profile)
         TEAR_BOMBS = 1 << 8,
         TEAR_PERSISTENT = 1 << 9,
         TEAR_WIGGLE = 1 << 10,
+        TEAR_EXPLOSIVE = 1 << 12,
+        TEAR_CHARM = 1 << 13,
+        TEAR_CONFUSION = 1 << 14,
         TEAR_BOUNCE = 1 << 19,
+        TEAR_FEAR = 1 << 20,
+        TEAR_BURN = 1 << 22,
         TEAR_SHIELDED = 1 << 26,
         -- Fengari uses 32-bit signed Lua integers (1 << 43 overflows to 0); map to unused bit 30 in mock.
         TEAR_GREED_COIN = 1 << 30,
@@ -874,17 +913,147 @@ local function installEnums(profile)
         CARD_NULL = 0,
         CARD_FOOL = 1,
         CARD_MAGICIAN = 2,
+        CARD_HIGH_PRIESTESS = 3,
+        CARD_JUSTICE = 9,
+        CARD_HERMIT = 10,
+        CARD_WHEEL_OF_FORTUNE = 11,
+        CARD_TEMPERANCE = 15,
+        CARD_TOWER = 17,
         CARD_SUN = 19,
+        CARD_JUDGEMENT = 21,
         CARD_QUEEN_OF_HEARTS = 22,
-        CARD_HOLY = 51,
-        CARD_CHAOS = 42,
-        CARD_SOUL_ISAAC = 81,
         RUNE_PERTHRO = 37,
+        CARD_CHAOS = 42,
         CARD_DICE_SHARD = 49,
+        CARD_HOLY = 51,
+        CARD_REVERSE_WHEEL_OF_FORTUNE = 66,
+        CARD_SOUL_ISAAC = 81,
     }
 
     _G.SlotVariant = {
+        SLOT_MACHINE = 1,
+        BLOOD_DONATION_MACHINE = 2,
+        TEMPERANCE_MACHINE = 2,
+        FORTUNE_TELLING_MACHINE = 3,
+        BEGGAR = 4,
+        DEVIL_BEGGAR = 5,
+        SHELL_GAME = 6,
+        KEY_MASTER = 7,
+        DONATION_MACHINE = 8,
+        BOMB_BUM = 9,
         SHOP_RESTOCK_MACHINE = 10,
+        GREED_DONATION_MACHINE = 11,
+        MOMS_DRESSING_TABLE = 12,
+        BATTERY_BUM = 13,
+        HOME_CLOSET_PLAYER = 14,
+        HELL_GAME = 15,
+        CRANE_GAME = 16,
+        CONFESSIONAL = 17,
+        ROTTEN_BEGGAR = 18,
+    }
+
+    _G.PickupPrice = {
+        PRICE_ONE_HEART = -1,
+        PRICE_TWO_HEARTS = -2,
+        PRICE_THREE_SOULHEARTS = -3,
+        PRICE_ONE_HEART_AND_TWO_SOULHEARTS = -4,
+        PRICE_SPIKES = -5,
+        PRICE_SOUL = -6,
+        PRICE_ONE_SOUL_HEART = -7,
+        PRICE_TWO_SOUL_HEARTS = -8,
+        PRICE_ONE_HEART_AND_ONE_SOUL_HEART = -9,
+        PRICE_DEVIL_SACRIFICE_SPIKES = -10,
+        PRICE_FREE = -1000,
+    }
+
+    _G.LaserVariant = {
+        LASER_NULL = 0,
+        THICK_RED = 1,
+        THIN_RED = 2,
+        SHOOP = 3,
+        PRIDE = 4,
+        LIGHT_BEAM = 5,
+        GIANT_RED = 6,
+        TRACTOR_BEAM = 7,
+        LIGHT_RING = 8,
+        BRIM_TECH = 9,
+        ELECTRIC = 10,
+        THICKER_RED = 11,
+        THICK_BROWN = 12,
+        BEAST = 13,
+        THICKER_BRIM_TECH = 14,
+        GIANT_BRIM_TECH = 15,
+    }
+
+    _G.TearVariant = {
+        BLUE = 0,
+        BLOOD = 1,
+        TOOTH = 2,
+        METALLIC = 3,
+        FIRE_MIND = 5,
+        DARK_MATTER = 6,
+        MYSTERIOUS = 7,
+        SCHYTHE = 8,
+        CUPID_BLUE = 11,
+        CUPID_BLOOD = 12,
+        EXPLOSIVO = 19,
+        COIN = 20,
+        STONE = 22,
+        BONE = 29,
+        BELIAL = 32,
+        FIST = 39,
+        ICE = 41,
+        ROCK = 42,
+        FIRE = 46,
+        SWORD_BEAM = 47,
+        TECH_SWORD_BEAM = 49,
+        FETUS = 50,
+    }
+
+    _G.FamiliarVariant = {
+        FAMILIAR_NULL = 0,
+        DEAD_BIRD = 14,
+        FLY_ORBITAL = 33,
+        BLUE_FLY = 43,
+        BLUE_SPIDER = 73,
+        INCUBUS = 80,
+        SUCCUBUS = 96,
+        WISP = 206,
+        ABYSS_LOCUST = 231,
+        TWISTED_BABY = 235,
+        ITEM_WISP = 237,
+        BLOOD_BABY = 238,
+        UMBILICAL_BABY = 240,
+        FORGOTTEN_BODY = 900,
+    }
+
+    _G.PillEffect = {
+        PILLEFFECT_BAD_GAS = 0,
+        PILLEFFECT_BAD_TRIP = 1,
+        PILLEFFECT_BALLS_OF_STEEL = 2,
+        PILLEFFECT_FULL_HEALTH = 5,
+        PILLEFFECT_HEALTH_DOWN = 6,
+        PILLEFFECT_HEALTH_UP = 7,
+        PILLEFFECT_RANGE_DOWN = 11,
+        PILLEFFECT_RANGE_UP = 12,
+        PILLEFFECT_SPEED_DOWN = 13,
+        PILLEFFECT_SPEED_UP = 14,
+        PILLEFFECT_TEARS_DOWN = 15,
+        PILLEFFECT_TEARS_UP = 16,
+        PILLEFFECT_LUCK_DOWN = 17,
+        PILLEFFECT_LUCK_UP = 18,
+        PILLEFFECT_48HOUR_ENERGY = 20,
+        PILLEFFECT_PARALYSIS = 22,
+        PILLEFFECT_SEE_FOREVER = 23,
+        PILLEFFECT_PHEROMONES = 24,
+        PILLEFFECT_AMNESIA = 25,
+        PILLEFFECT_WIZARD = 27,
+        PILLEFFECT_PERCS = 28,
+        PILLEFFECT_ADDICTED = 29,
+        PILLEFFECT_QUESTIONMARK = 31,
+        PILLEFFECT_POWER = 36,
+        PILLEFFECT_SHOT_SPEED_DOWN = 47,
+        PILLEFFECT_SHOT_SPEED_UP = 48,
     }
 
     _G.HeartSubType = {
@@ -1044,11 +1213,28 @@ local function installEnums(profile)
     }
 
     _G.EffectVariant = {
+        BLOOD_EXPLOSION = 2,
+        ROCK_PARTICLE = 4,
+        POOF01 = 15,
+        CRACK_THE_SKY = 19,
+        CREEP_RED = 22,
+        PLAYER_CREEP_HOLYWATER_TRAIL = 54,
         DICE_FLOOR = 76,
     }
 
     _G.EntityFlag = {
-        FLAG_FRIENDLY = 1 << 9,
+        FLAG_FREEZE = 1 << 5,
+        FLAG_POISON = 1 << 6,
+        FLAG_SLOW = 1 << 7,
+        FLAG_CHARM = 1 << 8,
+        FLAG_CONFUSION = 1 << 9,
+        FLAG_MIDAS_FREEZE = 1 << 10,
+        FLAG_FEAR = 1 << 11,
+        FLAG_BURN = 1 << 12,
+        -- Fengari uses 32-bit signed ints (real bits 34 and 54 overflow); map to unused bits 27/28 in mock.
+        FLAG_BLEED_OUT = 1 << 27,
+        FLAG_WEAKNESS = 1 << 28,
+        FLAG_FRIENDLY = 1 << 29,
     }
 
     _G.ProjectileFlags = {
@@ -1325,6 +1511,74 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:UseActiveItem(id, useFlags, slot)
         return MockIsaac.FireCallback(ModCallbacks.MC_USE_ITEM, id, id, self:GetCollectibleRNG(id), self, useFlags or 0, slot or ActiveSlot.SLOT_PRIMARY, 0)
     end
+    function EntityPlayerMT:UsePill(effect, color, flags)
+        local cancel = MockIsaac.FireCallback(ModCallbacks.MC_PRE_USE_PILL, effect, effect, color or 0, self, flags or 0)
+        if cancel == true then
+            return false
+        end
+        MockIsaac.FireCallback(ModCallbacks.MC_USE_PILL, effect, effect, self, flags or 0, color or 0)
+        return true
+    end
+    function EntityPlayerMT:UseCard(card, flags)
+        local cancel = MockIsaac.FireCallback(ModCallbacks.MC_PRE_USE_CARD, card, card, self, flags or 0)
+        if cancel == true then
+            return false
+        end
+        MockIsaac.FireCallback(ModCallbacks.MC_USE_CARD, card, card, self, flags or 0)
+        return true
+    end
+    function EntityPlayerMT:AddBlueFlies(amount, pos, target)
+        local count = math.max(0, math.floor(amount or 0))
+        local lastFly = nil
+        local spawnPos = pos or self.Position or VectorCtor(0, 0)
+        for _ = 1, count do
+            local fly = {
+                Type = EntityType.ENTITY_FAMILIAR,
+                Variant = FamiliarVariant.BLUE_FLY,
+                SubType = 0,
+                Position = VectorCtor(spawnPos.X, spawnPos.Y),
+                Velocity = VectorCtor(0, 0),
+                SpawnerEntity = self,
+                Player = self,
+                Target = target,
+                InitSeed = allocSeed(),
+                Index = allocIndex(),
+                _data = {},
+                _sprite = SpriteCtor(),
+                _removed = false,
+                GetData = function(f) return f._data end,
+                GetSprite = function(f) return f._sprite end,
+                ToFamiliar = function(f) return f end,
+                Exists = function(f) return not f._removed end,
+                Remove = function(f)
+                    f._removed = true
+                    for i, e in ipairs(state.entities) do
+                        if e == f then
+                            table.remove(state.entities, i)
+                            break
+                        end
+                    end
+                end,
+            }
+            table.insert(state.entities, fly)
+            lastFly = fly
+        end
+        return lastFly
+    end
+    function EntityPlayerMT:GetNumBlueFlies()
+        local count = 0
+        for _, e in ipairs(state.entities) do
+            if not e._removed
+                and e.Type == EntityType.ENTITY_FAMILIAR
+                and e.Variant == FamiliarVariant.BLUE_FLY
+                and (e.SpawnerEntity == self or e.Player == self) then
+                count = count + 1
+            end
+        end
+        return count
+    end
+    function EntityPlayerMT:HasEntityFlags(flag) return ((self.EntityFlags or 0) & flag) == flag end
+    function EntityPlayerMT:AddEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) | flag end
     function EntityPlayerMT:GetBagOfCraftingContent()
         local copy = {}
         for i, v in ipairs(self._bagContent or {}) do
@@ -1410,8 +1664,38 @@ function MockIsaac.Reset(profile)
     function EntityNPCMT:ToNPC() return self end
     function EntityNPCMT:Exists() return not self._removed end
     function EntityNPCMT:IsBoss() return self._isBoss == true end
+    function EntityNPCMT:IsDead() return self._dead == true end
     function EntityNPCMT:IsVulnerableEnemy() return not self._dead end
     function EntityNPCMT:IsActiveEnemy() return not self._dead end
+    function EntityNPCMT:HasEntityFlags(flag) return ((self.EntityFlags or 0) & flag) == flag end
+    function EntityNPCMT:AddEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) | flag end
+    function EntityNPCMT:ClearEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) & (~flag) end
+    local function setStatus(npc, key, flag, info)
+        npc:AddEntityFlags(flag)
+        npc._statusEffects = npc._statusEffects or {}
+        npc._statusEffects[key] = info
+    end
+    function EntityNPCMT:AddFreeze(source, duration)
+        setStatus(self, "freeze", EntityFlag.FLAG_FREEZE, { source = source, duration = duration or 0 })
+    end
+    function EntityNPCMT:AddConfusion(source, duration, isIgnoreBosses)
+        setStatus(self, "confusion", EntityFlag.FLAG_CONFUSION, { source = source, duration = duration or 0, isIgnoreBosses = isIgnoreBosses == true })
+    end
+    function EntityNPCMT:AddSlowing(source, duration, slowValue, color)
+        setStatus(self, "slow", EntityFlag.FLAG_SLOW, { source = source, duration = duration or 0, slowValue = slowValue, color = color })
+    end
+    function EntityNPCMT:AddBurn(source, duration, damage)
+        setStatus(self, "burn", EntityFlag.FLAG_BURN, { source = source, duration = duration or 0, damage = damage or 0 })
+    end
+    function EntityNPCMT:AddPoison(source, duration, damage)
+        setStatus(self, "poison", EntityFlag.FLAG_POISON, { source = source, duration = duration or 0, damage = damage or 0 })
+    end
+    function EntityNPCMT:AddFear(source, duration)
+        setStatus(self, "fear", EntityFlag.FLAG_FEAR, { source = source, duration = duration or 0 })
+    end
+    function EntityNPCMT:AddCharmed(source, duration)
+        setStatus(self, "charmed", EntityFlag.FLAG_CHARM, { source = source, duration = duration or 0 })
+    end
     function EntityNPCMT:TakeDamage(amount, flags, source, countdown)
         self._lastDamageAmount = amount or 0
         self._lastDamageFlags = flags or 0
@@ -1422,6 +1706,7 @@ function MockIsaac.Reset(profile)
             return false
         end
         self.HitPoints = math.max(0, self.HitPoints - (amount or 0))
+        MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, self.Type, self, amount or 0, flags or 0, source, countdown or 0)
         if self.HitPoints <= 0 and not self._dead then
             self:Kill()
         end
@@ -1443,6 +1728,59 @@ function MockIsaac.Reset(profile)
         end
     end
     _G.EntityNPC = EntityNPCMT
+
+    local EntityLaserMT = {}
+    EntityLaserMT.__index = EntityLaserMT
+    function EntityLaserMT:GetData() return self._data end
+    function EntityLaserMT:GetSprite() return self._sprite end
+    function EntityLaserMT:ToLaser() return self end
+    function EntityLaserMT:Exists() return not self._removed end
+    function EntityLaserMT:HasEntityFlags(flag) return ((self.EntityFlags or 0) & flag) == flag end
+    function EntityLaserMT:AddEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) | flag end
+    function EntityLaserMT:HasTearFlags(flag) return ((self.TearFlags or 0) & flag) == flag end
+    function EntityLaserMT:AddTearFlags(flag) self.TearFlags = (self.TearFlags or 0) | flag end
+    function EntityLaserMT:SetTimeout(t) self.Timeout = t end
+    function EntityLaserMT:GetTimeout() return self.Timeout end
+    function EntityLaserMT:SetMaxDistance(d) self.MaxDistance = d end
+    function EntityLaserMT:IsActive() return not self._removed and (self.Timeout == nil or self.Timeout > 0 or self.Timeout == -1) end
+    function EntityLaserMT:Remove()
+        self._removed = true
+        for i, e in ipairs(state.entities) do
+            if e == self then
+                table.remove(state.entities, i)
+                break
+            end
+        end
+    end
+    EntityLaserMT.ShootAngle = function(variant, pos, angle, timeout, posOffset, spawner)
+        return MockIsaac.SpawnLaser(variant, pos, angle, spawner, {
+            timeout = timeout,
+            posOffset = posOffset,
+        })
+    end
+    _G.EntityLaser = EntityLaserMT
+
+    local EntitySlotMT = {}
+    EntitySlotMT.__index = EntitySlotMT
+    function EntitySlotMT:GetData() return self._data end
+    function EntitySlotMT:GetSprite() return self._sprite end
+    function EntitySlotMT:ToSlot() return self end
+    function EntitySlotMT:Exists() return not self._removed end
+    function EntitySlotMT:GetState() return self.State or 0 end
+    function EntitySlotMT:SetState(s) self.State = s or 0 end
+    function EntitySlotMT:GetTouch() return self.Touch or 0 end
+    function EntitySlotMT:GetPrizeType() return self.PrizeType or 0 end
+    function EntitySlotMT:SetPrizeType(p) self.PrizeType = p or 0 end
+    function EntitySlotMT:Remove()
+        self._removed = true
+        for i, e in ipairs(state.entities) do
+            if e == self then
+                table.remove(state.entities, i)
+                break
+            end
+        end
+    end
+    _G.EntitySlot = EntitySlotMT
 
     local EntityProjectileMT = {}
     EntityProjectileMT.__index = EntityProjectileMT
@@ -1579,6 +1917,17 @@ function MockIsaac.Reset(profile)
             return state.gridEntities[self:GetGridIndex(pos)]
         end,
         SpawnGridEntity = function() return true end,
+        DestroyGrid = function(_, idx, immediate)
+            local grid = state.gridEntities[idx]
+            if not grid then
+                return false
+            end
+            grid.State = 1000
+            grid.CollisionClass = GridCollisionClass.COLLISION_NONE
+            grid._destroyed = true
+            grid._destroyedImmediate = immediate == true
+            return true
+        end,
         GetEntities = function() return state.entities end,
         GetRenderScrollOffset = function()
             return VectorCtor(state.renderScrollOffset.X, state.renderScrollOffset.Y)
@@ -1646,6 +1995,10 @@ function MockIsaac.Reset(profile)
                 return MockIsaac.SpawnTear(pos, vel, spawner, { variant = variant, subType = subType, seed = seed, height = -5 })
             elseif eType == EntityType.ENTITY_PROJECTILE then
                 return MockIsaac.SpawnProjectile(pos, vel, spawner, { variant = variant, subType = subType, seed = seed })
+            elseif eType == EntityType.ENTITY_LASER then
+                return MockIsaac.SpawnLaser(variant, pos, 0, spawner, { subType = subType, seed = seed })
+            elseif eType == EntityType.ENTITY_SLOT then
+                return MockIsaac.SpawnSlot(variant, pos, { subType = subType, seed = seed })
             elseif eType >= 10 and eType < 1000 then
                 return MockIsaac.AddEnemy(eType, variant, pos, 20, { velocity = vel, subType = subType, seed = seed })
             end
@@ -2075,10 +2428,119 @@ function MockIsaac.AddEnemy(entityType, variant, pos, hp, opts)
         Index = MockIsaac._allocIndex(),
         _isBoss = opts.isBoss == true,
         _dead = false,
+        EntityFlags = opts.entityFlags or 0,
+        _statusEffects = {},
         _data = {},
     }, EntityNPC)
     table.insert(state.entities, enemy)
     return enemy
+end
+
+function MockIsaac.SpawnLaser(variant, pos, angle, spawner, opts)
+    opts = opts or {}
+    local laser = setmetatable({
+        Type = EntityType.ENTITY_LASER,
+        Variant = variant or LaserVariant.THICK_RED,
+        SubType = opts.subType or 0,
+        Position = pos or Vector(320, 280),
+        Velocity = Vector(0, 0),
+        Angle = angle or 0,
+        Timeout = opts.timeout ~= nil and opts.timeout or 15,
+        PositionOffset = opts.posOffset or Vector(0, 0),
+        MaxDistance = opts.maxDistance or 0,
+        Parent = spawner,
+        SpawnerEntity = spawner,
+        CollisionDamage = opts.damage or (spawner and spawner.Damage) or 3.5,
+        TearFlags = opts.tearFlags or 0,
+        EntityFlags = opts.entityFlags or 0,
+        InitSeed = opts.seed or MockIsaac._allocSeed(),
+        Index = MockIsaac._allocIndex(),
+        _data = {},
+        _sprite = Sprite(),
+        _removed = false,
+    }, EntityLaser)
+    table.insert(state.entities, laser)
+    return laser
+end
+
+function MockIsaac.SpawnSlot(variant, pos, opts)
+    opts = opts or {}
+    local spr = Sprite()
+    if opts.anim then
+        spr:Play(opts.anim, true)
+    end
+    local slot = setmetatable({
+        Type = EntityType.ENTITY_SLOT,
+        Variant = variant or SlotVariant.SLOT_MACHINE,
+        SubType = opts.subType or 0,
+        Position = pos or Vector(320, 280),
+        Velocity = Vector(0, 0),
+        State = opts.state or 0,
+        Touch = opts.touch or 0,
+        PrizeType = opts.prizeType or 0,
+        InitSeed = opts.seed or MockIsaac._allocSeed(),
+        Index = MockIsaac._allocIndex(),
+        _data = {},
+        _sprite = spr,
+        _removed = false,
+    }, EntitySlot)
+    table.insert(state.entities, slot)
+    return slot
+end
+
+function MockIsaac.AddPoop(idxOrPos, opts)
+    opts = opts or {}
+    local room = Game():GetRoom()
+    local idx = (type(idxOrPos) == "number") and idxOrPos or room:GetGridIndex(idxOrPos)
+    local grid = MockIsaac.SetGridEntity(idx, GridEntityType.GRID_POOP, opts)
+    grid.Variant = opts.variant or 0
+    grid.Desc.Variant = grid.Variant
+    grid.Desc.SpawnSeed = opts.seed or MockIsaac._allocSeed()
+    grid.ToPoop = function(self) return self end
+    grid.Destroy = function(self, immediate)
+        return room:DestroyGrid(idx, immediate)
+    end
+    MockIsaac.FireCallback(ModCallbacks.MC_POST_GRID_ENTITY_SPAWN, GridEntityType.GRID_POOP, grid)
+    return grid
+end
+
+function MockIsaac.TriggerSlotUpdate(slot)
+    if not slot then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_SLOT_UPDATE, slot.Variant, slot)
+end
+
+function MockIsaac.TriggerBrimstone(laser)
+    if not laser then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_FIRE_BRIMSTONE, laser.Variant, laser)
+end
+
+function MockIsaac.TriggerLaserCollision(laser, collider)
+    if not laser then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_LASER_COLLISION, laser.Variant, laser, collider)
+end
+
+function MockIsaac.TriggerPoopUpdate(poop)
+    if not poop then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_GRID_ENTITY_POOP_UPDATE, poop.Variant or 0, poop)
+end
+
+function MockIsaac.TriggerPlayerRevive(player)
+    if not player then return false end
+    local pre = MockIsaac.FireCallback(ModCallbacks.MC_PRE_PLAYER_REVIVE, player.Variant or 0, player)
+    if pre == false then
+        return false
+    end
+    MockIsaac.FireCallback(ModCallbacks.MC_POST_PLAYER_REVIVE, player.Variant or 0, player)
+    return true
+end
+
+function MockIsaac.TriggerShopPurchase(pickup, player, moneySpent)
+    if not pickup then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_PICKUP_SHOP_PURCHASE, pickup.Variant, pickup, player, moneySpent or pickup.Price or 0)
+end
+
+function MockIsaac.TriggerDevilCalculate(chance)
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_DEVIL_CALCULATE, nil, chance)
 end
 
 function MockIsaac.SpawnTear(pos, vel, spawner, opts)
