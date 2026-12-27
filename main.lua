@@ -8,6 +8,7 @@ local ITEM_MODULES = {
     "scripts.items.normal.01_isaac",
     "scripts.items.normal.02_magdalene",
     "scripts.items.normal.11_lost",
+    "scripts.items.tainted.18_t_isaac",
 }
 
 local MISSING_REPENTOGON_LINES = {
