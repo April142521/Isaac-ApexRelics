@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:executing-plans (recommended for quota efficiency — implement tasks in-session, then run one fresh whole-branch reviewer) OR superpowers:subagent-driven-development to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Extend shared helpers (`scripts/core/utils.lua`) and dual-profile mocks (`1.0.12e` & `repentance_plus`), implement the final 7 Normal-character Quality 5 relics (**#10 Eden, #12 Lilith, #13 Keeper, #14 Apollyon, #15 The Forgotten, #16 Bethany, #17 Jacob & Esau**), complete all 17 Normal characters (`20/34` total), and ship verified `v0.3.0` release packaging.
+**Goal:** Add unified per-character base stats (`scripts/core/base_stats.lua`, `registry.lua` `baseStats` for all 34 relics, and EID stat-header integration per Spec §4.7), extend shared helpers (`scripts/core/utils.lua`) and dual-profile mocks (`1.0.12e` & `repentance_plus`), implement the final 7 Normal-character Quality 5 relics (**#10 Eden, #12 Lilith, #13 Keeper, #14 Apollyon, #15 The Forgotten, #16 Bethany, #17 Jacob & Esau**), complete all 17 Normal characters (`20/34` total), and ship verified `v0.3.0` release packaging.
 
 **Architecture:** Add two reusable helpers (`Utils.ResolveOwnerPlayer`, `Utils.AddTearFlag`) to `scripts/core/utils.lua` and verified `1.0.12e` REPENTOGON callbacks (`MC_EVALUATE_FAMILIAR_MULTIPLIER`, `MC_POST_FAMILIAR_FIRE_PROJECTILE`, `MC_POST_FIRE_BONE_CLUB`, `MC_PRE_PICKUP_VOIDED`, `MC_PICKUP_GET_COIN_VALUE`, `AddInnateCollectible`, twin/sub-player/wisp APIs) to `tests/mock_isaac.lua`. Implement each remaining Normal character as a self-contained module (`scripts/items/normal/10_eden.lua`, `12_lilith.lua`..`17_jacob_esau.lua`) honoring the `{ Key, Init(mod, ctx) }` contract, JSON-only `SaveManager` persistence, and dual-version `1.0.12e` / `Rep+` parity.
 
@@ -32,15 +32,23 @@
 
 ---
 
-### Task 1: Shared Core Utility Additions (`scripts/core/utils.lua`) & Phase 2B Mock Parity
+### Task 1: Shared Core Utility Additions (`scripts/core/utils.lua`), Unified Base Stats (`scripts/core/base_stats.lua`), & Phase 2B Mock Parity
 
 **Files:**
+- Create: `scripts/core/base_stats.lua`
+- Create: `tests/test_base_stats.lua`
+- Modify: `scripts/core/registry.lua` (add `baseStats` table to all 34 `RAW_DEFS` entries per Spec §4.7)
+- Modify: `scripts/core/eid_integration.lua` (auto-prepend formatted CN/EN green stat line from `def.baseStats`)
+- Modify: `main.lua` (initialize `BaseStats.Init(mod, ctx)` in ordered core init)
 - Modify: `scripts/core/utils.lua` (add `Utils.ResolveOwnerPlayer`, `Utils.AddTearFlag`)
 - Modify: `tests/mock_isaac.lua` (add verified Phase 2B enums, callbacks, and mock helpers)
 - Modify: `tests/test_utils.lua` (add unit tests for new helpers and mocks)
 
 **Interfaces:**
-- Consumes: Existing `scripts/core/utils.lua`, `tests/mock_isaac.lua`
+- Consumes: Existing `scripts/core/utils.lua`, `scripts/core/registry.lua`, `scripts/core/save_manager.lua`, `tests/mock_isaac.lua`
+- Produces (`scripts/core/base_stats.lua`):
+  - `BaseStats.Init(mod, ctx) -> nil`: evaluates `MC_EVALUATE_CACHE` (`damage`, `tears` via `Utils.AddFlatTears`, `speed`, `range * 40`, `luck`) for every Apex Relic held by `player`, and grants one-time pickup hearts (`maxHearts` + fill, `soulHearts`, `blackHearts`, `boneHearts`) on `MC_POST_ADD_COLLECTIBLE` guarded by `SaveManager.GetRelicData(player, def.key).baseHeartsGranted = true` (skipping re-grants on Save & Continue, mirrored twin pickups only granting once per recipient entity via `Utils.GetEntityKey` / slot, and strictly respecting Spec §4.7 health-type rules).
+  - `BaseStats.FormatSummary(baseStats, lang) -> string` (`"en"` / `"cn"` EID summary line, e.g. `"↑ +0.25 移速，+1 红心容器"`).
 - Produces (`scripts/core/utils.lua`):
   - `Utils.ResolveOwnerPlayer(entity) -> EntityPlayer|nil` (resolves `entity:ToPlayer()`, `familiar.Player`, `entity.SpawnerEntity`, and `entity.Parent` up to depth 3; nil-safe)
   - `Utils.AddTearFlag(tear, flags) -> boolean` (calls `tear:AddTearFlags(flags)` when available, else bitwise-ORs `tear.TearFlags` safely for numeric masks)
@@ -53,16 +61,16 @@
     - Pickup: `pickup.OptionsPickupIndex`, `pickup:TriggerTheresOptionsPickup()`.
     - Room/MockIsaac triggers: `MockIsaac.SpawnFamiliar(variant, subType, pos, player)`, `MockIsaac.TriggerFamiliarMultiplier(familiar)`, `MockIsaac.TriggerFamiliarFireProjectile(tear, familiar)`, `MockIsaac.TriggerFireBoneClub(knife, player)`, `MockIsaac.TriggerPickupVoided(pickup, isBlackRune)`, `MockIsaac.TriggerEntityRemove(entity)`, `MockIsaac.TriggerPreChangeRoom()`.
 
-- [ ] **Step 1: Write failing tests in `tests/test_utils.lua`**
+- [ ] **Step 1: Write failing tests in `tests/test_utils.lua` and `tests/test_base_stats.lua`**
 
-Verify: `Utils.ResolveOwnerPlayer` walks tear -> Incubus familiar -> player and returns `nil` on enemy/nil; `Utils.AddTearFlag` works with both `AddTearFlags` method and plain bitmask; `MockIsaac` innate collectibles reset on simulated Save & Continue reload; `player:GetMaxCoins()` returns `99` normally and `999` with innate `COLLECTIBLE_DEEP_POCKETS`; `FamiliarVariant.WISP == 206` and `FamiliarVariant.TWISTED_BABY == 235`; `TriggerFamiliarMultiplier` chains numeric return values.
+Verify: (a) `Utils.ResolveOwnerPlayer` walks tear -> Incubus familiar -> player and returns `nil` on enemy/nil; `Utils.AddTearFlag` works with both `AddTearFlags` method and plain bitmask; `MockIsaac` innate collectibles reset on simulated Save & Continue reload; `player:GetMaxCoins()` returns `99` normally and `999` with innate `COLLECTIBLE_DEEP_POCKETS`; `FamiliarVariant.WISP == 206` and `FamiliarVariant.TWISTED_BABY == 235`; `TriggerFamiliarMultiplier` chains numeric return values; (b) `BaseStats` applies `damage`, `tears` (via `AddFlatTears`), `speed`, `range` (`* 40`), and `luck` for all 34 `Registry` entries, grants one-time `maxHearts`/`soulHearts`/`blackHearts`/`boneHearts` strictly once on pickup (zero duplicate grants on Save & Continue), verifies zero HP grants on `lost`, `t_lost`, `keeper`, `t_keeper`, `eve`, and verifies `EIDIntegration` prepends the formatted CN/EN stat line.
 
 - [ ] **Step 2: Run test to verify it fails**
 
-Run: `node tools/test-runner/run_tests.js --profile 1.0.12e tests/test_utils.lua`
-Expected: FAIL (`Utils.ResolveOwnerPlayer` is nil).
+Run: `node tools/test-runner/run_tests.js --profile 1.0.12e tests/test_utils.lua tests/test_base_stats.lua`
+Expected: FAIL (`Utils.ResolveOwnerPlayer` is nil / `module 'scripts.core.base_stats' not found`).
 
-- [ ] **Step 3: Implement helpers in `scripts/core/utils.lua` and extend `tests/mock_isaac.lua`**
+- [ ] **Step 3: Implement `scripts/core/base_stats.lua`, populate `baseStats` in `scripts/core/registry.lua`, wire `BaseStats` in `main.lua` & `eid_integration.lua`, add `Utils` helpers, and extend `tests/mock_isaac.lua`**
 
 - [ ] **Step 4: Run full dual-profile test suite**
 
@@ -74,8 +82,8 @@ Expected: All existing + updated suites PASS on both profiles.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add scripts/core/utils.lua tests/mock_isaac.lua tests/test_utils.lua
-git commit -m "feat(core): add owner/tear-flag utils and Phase 2B mock parity"
+git add scripts/core/utils.lua scripts/core/base_stats.lua scripts/core/registry.lua scripts/core/eid_integration.lua main.lua tests/mock_isaac.lua tests/test_utils.lua tests/test_base_stats.lua
+git commit -m "feat(core): add unified base stats, owner/tear-flag utils, and Phase 2B mock parity"
 ```
 
 ---
@@ -437,13 +445,13 @@ git commit -m "feat(items): implement #17 Jacob & Esau Twinbound Knot relic"
 - Modify: `metadata.xml` (`<version>0.3.0</version>`)
 - Modify: `tools/validate_mod.py` (expect `version = "0.3.0"`)
 - Modify: `tests/test_main_bootstrap.lua` (assert `Version == "0.3.0"` and 20 registered modules)
-- Modify: `build.ps1` (output `ApexRelics-v0.3.0-normal-complete.zip`; add the 7 new Lua files to `$RequiredEntries` -> `79` verified POSIX entries)
+- Modify: `build.ps1` (output `ApexRelics-v0.3.0-normal-complete.zip`; add `scripts/core/base_stats.lua` + the 7 new Lua files to `$RequiredEntries` -> `80` verified POSIX entries)
 - Create: `tests/test_e2e_phase2b.lua`
 - Modify: `DEVLOG.md` (single consolidated `<= 5`-line entry after all verifications pass; keep `已知坑与约束 <= 15`)
 
 **Interfaces:**
 - Consumes: All 20 active relic modules (all 17 Normal + 3 Phase 1 Tainted), `main.lua`, `build.ps1`, `tools/validate_mod.py`
-- Produces: Verified archive `d:\gemini\mods\binding-of-isaac\archives\ApexRelics-v0.3.0-normal-complete.zip` (`79/79` required POSIX entries, `0` forbidden) cleanly deployed to `D:\steam\steamapps\common\The Binding of Isaac Rebirth\mods\ApexRelics\`.
+- Produces: Verified archive `d:\gemini\mods\binding-of-isaac\archives\ApexRelics-v0.3.0-normal-complete.zip` (`80/80` required POSIX entries, `0` forbidden) cleanly deployed to `D:\steam\steamapps\common\The Binding of Isaac Rebirth\mods\ApexRelics\`.
 
 - [ ] **Step 1: Write failing E2E test in `tests/test_e2e_phase2b.lua`**
 
@@ -464,7 +472,7 @@ Run all 4 commands and confirm ALL exit 0:
 - `node tools/test-runner/run_tests.js --profile repentance_plus --all`
 - `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1`
 
-Expected: All 31 test suites pass on both profiles (0 failures), `validate_mod.py` passes, and `build.ps1` emits `ApexRelics-v0.3.0-normal-complete.zip` with `79/79` required POSIX entries and `0` forbidden entries.
+Expected: All 32 test suites pass on both profiles (0 failures), `validate_mod.py` passes, and `build.ps1` emits `ApexRelics-v0.3.0-normal-complete.zip` with `80/80` required POSIX entries and `0` forbidden entries.
 
 - [ ] **Step 5: Update `DEVLOG.md`, commit, and redeploy `v0.3.0` to local Isaac `mods/ApexRelics`**
 
