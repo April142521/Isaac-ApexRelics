@@ -775,4 +775,35 @@ return {
         assert(lost:HasCollectible(CollectibleType.COLLECTIBLE_SAD_ONION) == true, "The Lost's single passive must remain on free trial")
         assert(lost:HasCollectible(lostDef.itemId) == true)
     end,
+
+    ["Tainted Soul buying Mom's Altar reads passives from and grants relic to Tainted Forgotten main twin"] = function()
+        local AltarManager, _, SaveManager, Registry = setupEnv()
+        registerVanillaTestItems()
+        setMomRoom()
+
+        local body = T.CreatePlayer(PlayerType.PLAYER_THEFORGOTTEN_B, { controllerIndex = 0, hearts = 0, maxHearts = 0, boneHearts = 3 })
+        local soul = T.CreatePlayer(PlayerType.PLAYER_THESOUL_B, { controllerIndex = 0, hearts = 0, maxHearts = 0, soulHearts = 6 })
+        body:SetOtherTwin(soul)
+        soul:SetOtherTwin(body)
+        soul:SetMainTwin(body)
+        body:SetMainTwin(body)
+
+        -- In real Repentance, all passives live on T. Forgotten body, not T. Soul
+        body:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true)
+        body:AddCollectible(CollectibleType.COLLECTIBLE_SPOON_BENDER, 0, true)
+
+        local def = Registry.GetByKey("t_forgotten")
+        local plan = AltarManager.EvaluateCost(soul, def)
+        assert(plan.kind == "passive", "T. Soul altar cost must read passives from T. Forgotten main twin, got " .. tostring(plan.kind))
+
+        assert(AltarManager.TrySpawnMomAltars() == 1)
+        local slot = SaveManager.GetPlayerSlotKey(soul)
+        local altar = findAltarForSlot(slot)
+        assert(altar ~= nil and altar.SubType == def.itemId)
+
+        assert(AltarManager.TryPurchaseAltar(altar, soul) == true)
+        assert(body:HasCollectible(def.itemId) == true, "Meteoric Ossuary must be granted to T. Forgotten main twin")
+        assert(soul:GetSoulHearts() == 6, "T. Soul hearts must not be deducted when body paid with 1 passive")
+        assert(body:GetCollectibleCount() == 2, "Body should have 1 sacrificed passive + 1 granted Meteoric Ossuary = 2, got " .. tostring(body:GetCollectibleCount()))
+    end,
 }

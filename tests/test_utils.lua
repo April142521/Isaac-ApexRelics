@@ -550,4 +550,121 @@ return {
         _G.EntityRef = savedCtor
         assert(fallbackRef ~= nil and fallbackRef.Entity == player)
     end,
+
+    test_phase3b_mock_enums_history_and_triggers = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+
+        -- Verified Phase 3B enums
+        assert(EntityType.ENTITY_DARK_ESAU == 866)
+        assert(EffectVariant.ANIMA_CHAIN == 193)
+        assert(EffectVariant.RED_CANDLE_FLAME == 52)
+        assert(EffectVariant.HOT_BOMB_FIRE == 51)
+        assert(EffectVariant.ROCK_EXPLOSION == 62)
+        assert(EntityFlag.FLAG_GLITCH ~= nil and EntityFlag.FLAG_GLITCH ~= 0)
+        assert(EntityFlag.FLAG_ICE ~= nil and EntityFlag.FLAG_ICE ~= 0)
+        assert(EntityFlag.FLAG_HELD ~= nil and EntityFlag.FLAG_HELD ~= 0)
+        assert(EntityFlag.FLAG_THROWN ~= nil and EntityFlag.FLAG_THROWN ~= 0)
+        assert(SoundEffect.SOUND_EDEN_GLITCH == 595 and SoundEffect.SOUND_STATIC == 81)
+        assert(SoundEffect.SOUND_WHIP == 494 and SoundEffect.SOUND_WHIP_HIT == 495)
+        assert(SoundEffect.SOUND_CASH_REGISTER == 274 and SoundEffect.SOUND_ROCK_CRUMBLE == 137)
+        assert(SoundEffect.SOUND_BONE_BOUNCE == 499 and SoundEffect.SOUND_ANIMA_TRAP == 611)
+        assert(SoundEffect.SOUND_ANIMA_BREAK == 613 and SoundEffect.SOUND_DARK_ESAU_OPEN == 616)
+
+        -- Verified Phase 3B callbacks (present on both 1.0.12e and Rep+)
+        assert(ModCallbacks.MC_PRE_ENTITY_THROW == 1040)
+        assert(ModCallbacks.MC_POST_ENTITY_THROW == 1041)
+        assert(ModCallbacks.MC_PLAYER_GRID_COLLISION == 1172)
+        assert(ModCallbacks.MC_POST_NPC_COLLISION == 1247)
+        assert(ModCallbacks.MC_PRE_PICKUP_VOIDED_ABYSS == 1266)
+
+        -- Player History API + HeldEntity + AddItemWisp
+        local eden = T.CreatePlayer(PlayerType.PLAYER_EDEN_B)
+        eden:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true, ItemPoolType.POOL_TREASURE)
+        local hist = eden:GetHistory()
+        assert(hist ~= nil and type(hist.GetCollectiblesHistory) == "function")
+        local items = hist:GetCollectiblesHistory()
+        assert(#items == 1)
+        assert(items[1]:GetItemID() == CollectibleType.COLLECTIBLE_SAD_ONION)
+        assert(items[1]:GetItemPoolType() == ItemPoolType.POOL_TREASURE)
+        assert(items[1]:IsTrinket() == false)
+
+        local beth = T.CreatePlayer(PlayerType.PLAYER_BETHANY_B)
+        local itemWisp = beth:AddItemWisp(CollectibleType.COLLECTIBLE_SPOON_BENDER, beth.Position)
+        assert(itemWisp ~= nil and itemWisp.Variant == FamiliarVariant.ITEM_WISP and itemWisp.SubType == CollectibleType.COLLECTIBLE_SPOON_BENDER)
+
+        -- Isaac.Spawn(ENTITY_FAMILIAR) creates real EntityFamiliar with ToFamiliar()
+        local locust = Isaac.Spawn(EntityType.ENTITY_FAMILIAR, FamiliarVariant.ABYSS_LOCUST, 0, beth.Position, Vector(0, 0), beth)
+        assert(locust ~= nil and type(locust.ToFamiliar) == "function" and locust:ToFamiliar() == locust)
+
+        -- Pickup:IsShopItem()
+        local priced = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(300, 260), { price = 15 })
+        local freePickup = T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(310, 260))
+        assert(priced:IsShopItem() == true and freePickup:IsShopItem() == false)
+
+        -- Entity throw, Abyss void, Dark Esau NPC collision, and Player grid collision triggers
+        local mod = RegisterMod("Phase3BMockTest", 1)
+        local events = {}
+        mod:AddCallback(ModCallbacks.MC_PRE_ENTITY_THROW, function(_, pl, held, vel)
+            events.preThrow = { pl, held, vel }
+            return vel * 2.0
+        end)
+        mod:AddCallback(ModCallbacks.MC_POST_ENTITY_THROW, function(_, pl, held, vel)
+            events.postThrow = { pl, held, vel }
+        end)
+        mod:AddCallback(ModCallbacks.MC_PRE_PICKUP_VOIDED_ABYSS, function(_, pk)
+            events.abyss = pk
+        end)
+        mod:AddCallback(ModCallbacks.MC_PRE_NPC_COLLISION, function(_, npc, col)
+            events.preNpcCol = { npc, col }
+            return true
+        end, EntityType.ENTITY_DARK_ESAU)
+        mod:AddCallback(ModCallbacks.MC_POST_NPC_COLLISION, function(_, npc, col)
+            events.postNpcCol = { npc, col }
+        end, EntityType.ENTITY_DARK_ESAU)
+        mod:AddCallback(ModCallbacks.MC_PLAYER_GRID_COLLISION, function(_, pl, idx, grid)
+            events.gridCol = { pl, idx, grid }
+        end)
+
+        local soul = T.CreatePlayer(PlayerType.PLAYER_THESOUL_B)
+        local body = T.CreatePlayer(PlayerType.PLAYER_THEFORGOTTEN_B)
+        soul:SetOtherTwin(body)
+        body:SetOtherTwin(soul)
+        soul:SetHeldEntity(body)
+        assert(soul:GetHeldEntity() == body)
+        local finalVel = T.TriggerEntityThrow(soul, body, Vector(10, 0))
+        assert(finalVel.X == 20 and events.postThrow[3].X == 20)
+        assert(body:HasEntityFlags(EntityFlag.FLAG_THROWN) == true)
+
+        T.TriggerPickupVoidedAbyss(priced)
+        assert(events.abyss == priced)
+
+        local esau = T.SpawnDarkEsau(Vector(250, 250))
+        assert(esau ~= nil and esau.Type == EntityType.ENTITY_DARK_ESAU)
+        local npcColRes = T.TriggerNpcCollision(esau, eden, false)
+        assert(npcColRes == true and events.preNpcCol[1] == esau and events.postNpcCol == nil)
+
+        local rock = T.SetGridEntity(Vector(200, 200), GridEntityType.GRID_ROCK)
+        T.TriggerPlayerGridCollision(body, rock:GetGridIndex(), rock)
+        assert(events.gridCol[1] == body and events.gridCol[3] == rock)
+    end,
+
+    test_resolve_owner_player_casts_base_entity_via_to_familiar_when_spawner_nil = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local owner = T.CreatePlayer(PlayerType.PLAYER_BETHANY_B)
+        -- Real Isaac FindByType / MC_POST_ENTITY_REMOVE passes base Entity userdata:
+        -- no .Player field and SpawnerEntity == nil after room transition/Continue, only :ToFamiliar().Player exists!
+        local baseFamiliarEntity = {
+            Type = EntityType.ENTITY_FAMILIAR,
+            Variant = FamiliarVariant.ITEM_WISP,
+            SpawnerEntity = nil,
+            Parent = nil,
+            ToFamiliar = function()
+                return { Player = owner }
+            end,
+        }
+        assert(Utils.ResolveOwnerPlayer(baseFamiliarEntity) == owner,
+            "Utils.ResolveOwnerPlayer must call :ToFamiliar() to resolve .Player on base Entity userdata")
+    end,
 }

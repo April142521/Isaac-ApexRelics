@@ -199,10 +199,11 @@ local function spawnTaggedEffect(variant, pos, player, timeout)
     if Isaac == nil or type(Isaac.Spawn) ~= "function" or variant == nil then
         return nil
     end
-    local ok, eff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, variant, 0, cloneVec(pos), Vector(0, 0), player)
-    if not ok or eff == nil then
+    local ok, rawEff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, variant, 0, cloneVec(pos), Vector(0, 0), player)
+    if not ok or rawEff == nil then
         return nil
     end
+    local eff = (type(rawEff.ToEffect) == "function" and rawEff:ToEffect()) or rawEff
     markReactionVfx(eff)
     if timeout ~= nil then
         pcall(function()

@@ -462,12 +462,17 @@ local function spawnAsphyxiaZone(owner, slotKey, worldPos)
     if Isaac ~= nil and type(Isaac.Spawn) == "function" and EffectVariant ~= nil
         and EffectVariant.PLAYER_CREEP_HOLYWATER_TRAIL ~= nil then
         local effectType = (EntityType ~= nil and EntityType.ENTITY_EFFECT ~= nil) and EntityType.ENTITY_EFFECT or 1000
-        local okEff, ent = pcall(Isaac.Spawn, effectType, EffectVariant.PLAYER_CREEP_HOLYWATER_TRAIL, 0, pos, Vector(0, 0), owner)
-        if okEff and ent ~= nil then
+        local okEff, rawEnt = pcall(Isaac.Spawn, effectType, EffectVariant.PLAYER_CREEP_HOLYWATER_TRAIL, 0, pos, Vector(0, 0), owner)
+        if okEff and rawEnt ~= nil then
+            local ent = (type(rawEnt.ToEffect) == "function" and rawEnt:ToEffect()) or rawEnt
             visualEffect = ent
             pcall(function()
                 ent.CollisionDamage = 0
-                ent.Timeout = ZONE_DURATION
+                if type(ent.SetTimeout) == "function" then
+                    ent:SetTimeout(ZONE_DURATION)
+                else
+                    ent.Timeout = ZONE_DURATION
+                end
                 ent.Scale = ZONE_CREEP_SCALE
                 if Color ~= nil then
                     ent.Color = Color(0.55, 0.85, 1.0, 0.85, 0.0, 0.12, 0.30)

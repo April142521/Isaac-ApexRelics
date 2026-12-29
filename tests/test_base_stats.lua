@@ -221,4 +221,23 @@ return {
         assert(enDesc:find("{{ColorLime}}", 1, true) ~= nil, "Expected green color markup in EN EID")
         assert(cnDesc:find("{{ColorLime}}", 1, true) ~= nil, "Expected green color markup in CN EID")
     end,
+
+    test_tainted_soul_receives_speed_base_stat_from_tainted_forgotten_twin = function()
+        local _, Registry = setupBase()
+        local body = T.CreatePlayer(PlayerType.PLAYER_THEFORGOTTEN_B, { controllerIndex = 0, moveSpeed = 1.0 })
+        local soul = T.CreatePlayer(PlayerType.PLAYER_THESOUL_B, { controllerIndex = 0, moveSpeed = 1.0 })
+        body:SetOtherTwin(soul)
+        soul:SetOtherTwin(body)
+        soul:SetMainTwin(body)
+        body:SetMainTwin(body)
+
+        local def = Registry.GetByKey("t_forgotten")
+        body:AddCollectible(def.itemId, 0, true)
+
+        soul.MoveSpeed = 1.0
+        soul:AddCacheFlags(CacheFlag.CACHE_SPEED)
+        soul:EvaluateItems()
+        assert(approxEqual(soul.MoveSpeed, 1.20),
+            "T. Soul (who does all movement) must receive +0.20 MoveSpeed from T. Forgotten's Meteoric Ossuary, got " .. tostring(soul.MoveSpeed))
+    end,
 }

@@ -359,8 +359,9 @@ local function spawnBloodMist(pos, owner, now)
         -- Use strictly non-damaging visual MIST (138) / BLOOD_SPLAT (7), never damaging SMOKE_CLOUD (141).
         local mistVar = EffectVariant.MIST or EffectVariant.BLOOD_SPLAT
         if mistVar ~= nil then
-            local ok, eff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, mistVar, 0, zonePos, Vector(0, 0), owner)
-            if ok and eff ~= nil then
+            local ok, rawEff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, mistVar, 0, zonePos, Vector(0, 0), owner)
+            if ok and rawEff ~= nil then
+                local eff = (type(rawEff.ToEffect) == "function" and rawEff:ToEffect()) or rawEff
                 pcall(function()
                     if type(eff.SetTimeout) == "function" then
                         eff:SetTimeout(MIST_DURATION)
