@@ -1,6 +1,6 @@
 -- Apex Relics mod entrypoint: REPENTOGON guard, ordered core init, and dynamic item bootstrap.
 
-local VERSION = "0.4.0"
+local VERSION = "1.0.0"
 local ALTAR_PAY_SFX = "ApexAltarPaySfx"
 
 -- Append one module path per relic here (e.g., "scripts.items.normal.01_isaac").
@@ -31,7 +31,14 @@ local ITEM_MODULES = {
     "scripts.items.tainted.24_t_samson",
     "scripts.items.tainted.25_t_azazel",
     "scripts.items.tainted.26_t_lazarus",
+    "scripts.items.tainted.27_t_eden",
     "scripts.items.tainted.28_t_lost",
+    "scripts.items.tainted.29_t_lilith",
+    "scripts.items.tainted.30_t_keeper",
+    "scripts.items.tainted.31_t_apollyon",
+    "scripts.items.tainted.32_t_forgotten",
+    "scripts.items.tainted.33_t_bethany",
+    "scripts.items.tainted.34_t_jacob",
 }
 
 local MISSING_REPENTOGON_LINES = {

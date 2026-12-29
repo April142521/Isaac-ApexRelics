@@ -33,8 +33,22 @@ local MODULES_TO_CLEAR = {
     "scripts.items.normal.16_bethany",
     "scripts.items.normal.17_jacob_esau",
     "scripts.items.tainted.18_t_isaac",
+    "scripts.items.tainted.19_t_magdalene",
     "scripts.items.tainted.20_t_cain",
+    "scripts.items.tainted.21_t_judas",
+    "scripts.items.tainted.22_t_bluebaby",
+    "scripts.items.tainted.23_t_eve",
+    "scripts.items.tainted.24_t_samson",
+    "scripts.items.tainted.25_t_azazel",
+    "scripts.items.tainted.26_t_lazarus",
+    "scripts.items.tainted.27_t_eden",
     "scripts.items.tainted.28_t_lost",
+    "scripts.items.tainted.29_t_lilith",
+    "scripts.items.tainted.30_t_keeper",
+    "scripts.items.tainted.31_t_apollyon",
+    "scripts.items.tainted.32_t_forgotten",
+    "scripts.items.tainted.33_t_bethany",
+    "scripts.items.tainted.34_t_jacob",
 }
 
 local PHASE1_CASES = {
