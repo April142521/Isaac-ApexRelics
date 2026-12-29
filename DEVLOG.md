@@ -7,18 +7,23 @@
 3. 实体追踪须用 `Utils.GetEntityKey`（`GetPtrHash:InitSeed`）+ `Exists()` 而非 userdata 引用；`pickup:GetData()` 跨房与续档清空，未付费祭坛、自然底座、已开箱与已毁赌博机须按 `tostring(InitSeed)` 持久化至 `SaveManager`。
 4. 红心上限须用 `GetEffectiveMaxHearts()`（计入骨心）；满骨心受 2 伤后仍留空骨心存活，致死判定总血量应计为 `hearts + soulHearts + boneHearts`。
 5. 妈妈终焉祭坛须同时匹配 `BossType = 6` 与 `89` 并排除贪婪/回溯；`MC_PRE_PICKUP_MORPH` 返回表须严格 3 项且 `PoolManager` 用 `CallbackPriority.LATE`。
-6. Repentance+ 的 `MC_POST_TRIGGER_COLLECTIBLE_REMOVED` 新增第 4 参数 `isWisp`，必须忽略 `isWisp == true`；巨型马药丸带 `PILL_GIANT_FLAG = 2048`，判断金药丸前须 `% 2048`。
+6. Repentance+ 的 `MC_POST_TRIGGER_COLLECTIBLE_REMOVED` 新增第 4 参数 `isWisp`（须忽略）；巨型药丸带 `PILL_GIANT_FLAG = 2048` 判金药丸前须 `% 2048`；`MC_PRE_USE_PILL` 实参序 `(pillEffect, pillColor, player, useFlags)`，且 `MC_PRE_USE_PILL`/`MC_PRE_USE_CARD` 返回 `true` 取消时不扣槽须在 `USE_OWNED & ~USE_MIMIC` 显式清主槽 0。
 7. 圣斗篷碎裂须按帧间 `GetCollectibleEffectNum(COLLECTIBLE_HOLY_MANTLE)` 跌落检测，`DAMAGE_IGNORE_ARMOR = 1 << 30`；`MC_PRE_PLAYER_TAKE_DMG` 在玩家无敌帧/无敌道具期间仍会触发，须先校验 `IsInvincible()` 与 `GetDamageCooldown() > 0`。
 8. 离线测试引擎 `fengari` 为 32 位有符号整数（避开 `>=31` 位移）且 JSON 数字键转字符串（存档映射键一律 `tostring(id)`）。
 9. 屏幕渲染坐标须用 `WorldToScreen(pos) + renderOffset - room:GetRenderScrollOffset()` 并跳过 `RENDER_WATER_REFLECT`；`Isaac.Spawn(ENTITY_TEAR)` 须设 `Height = -23.75` 防落地即碎，消弹一律用 `proj:Remove()`。
 10. 真机启动与续档按 `MC_POST_NEW_ROOM → MC_POST_NEW_LEVEL → MC_POST_GAME_STARTED` 顺序触发，禁止在 `MC_POST_GAME_STARTED` 盲清房间基线状态；续档与沙漏回滚后须在 `MC_POST_PEFFECT_UPDATE` 同步差量缓存。
-11. `MC_PRE_USE_PILL` 真实参数序为 `(pillEffect, pillColor, player, useFlags)`，且 `MC_PRE_USE_PILL`/`MC_PRE_USE_CARD` 返回 `true` 取消原版执行时不会消耗口袋槽，须在 `USE_OWNED & ~USE_MIMIC`（排除金药丸）下显式清空主槽 0。
-12. `MC_ENTITY_TAKE_DMG` 伤害倍率放大在 REPENTOGON（含 `1.0.12e` 与 `Rep+`）应直接返回 `{ Damage = ... }` 原地修改，禁止取消后重派 `TakeDamage` 导致双触发或丢失第 7 参数 `extraSource`。
-13. `EntityLaser.ShootAngle(..., player)` 默认追踪玩家，需定点停留在目标处时必须立即设置 `beam.DisableFollowParent = true`；激光受击 `source.Entity` 常为玩家本体，须同时校验 `extraSource` 与非连锁激光状态。
-14. 原版枚举易错拼写与含义：`TearVariant.SCHYTHE = 8`、`CollectibleType.COLLECTIBLE_MOMS_CONTACTS = 110`、`EntityFlag.FLAG_FRIENDLY = 1 << 29`、`GridEntityType.GRID_ROCKB = 3` 为不可破坏金属块。
+11. LuaBridge 构造类（`EntityRef`、`BitSet128`、`Vector`、`Color`、`Sprite`、`RNG`）在真机均为带 `__call` 元表的 `table` 而非 `function`，严禁 `type(...) == "function"`（统一走 `Utils.MakeEntityRef` 与 `_G.BitSet128 ~= nil`）。
+12. `MC_ENTITY_TAKE_DMG` 伤害倍率应返回 `{ Damage = ... }` 原地修改；`1.0.12e` 的 `_RunEntityTakeDmgCallback` 仅传 5 参会丢弃 `extraSource`（激光折射独占 `MC_POST_LASER_COLLISION`），`MC_EVALUATE_FAMILIAR_MULTIPLIER` 走 `RunAdditiveFirstArgCallback` 须设 `CallbackPriority.EARLY` 并守卫 `type(arg1) == "number"`。
+13. `EntityLaser.ShootAngle(..., player)` 定点停留须设 `DisableFollowParent = true` 并调 `RecalculateSamplesNextUpdate()`；`MC_PRE_FAMILIAR_COLLISION` 返回 `true` 才干净忽略碰撞，`MC_PRE_PLAYER_COLLISION`/`MC_ENTITY_TAKE_DMG` 严禁提前设玩家无敌帧（移至 `MC_POST_PLAYER_COLLISION` 并按 `colliderKey` 兼容一击必杀）。
+14. 原版枚举与 API 真名：`TearVariant.SCHYTHE = 8`、`COLLECTIBLE_MOMS_CONTACTS = 110`、`FLAG_FRIENDLY = 1 << 29`、`GRID_ROCKB = 3`；主动充能上限用 `GetActiveMaxCharge(slot)`，网格变体用 `grid:GetVariant()`，合成触发主动 `UseActiveItem` 传 `slot = -1`。
 15. `AddInnateCollectible` 跨退出不持久化且无 `GetInnateCollectibleNum`（`1.0.12e` 须经 `GetCollectibleNum(id,false,false)-GetCollectibleNum(id,false,true)` 计数且禁传负数给未持有项，`Rep+` 走 `GetInnateCollectibleCount`/`RemoveInnateCollectible`）；`MC_PRE_PICKUP_MORPH` 无可选过滤参数须传 `nil`；`MC_POST_FIRE_BONE_CLUB` 仅生成骨棒时触发（挥/抛须走 `MC_POST_KNIFE_UPDATE`）；热续档前须在 `MC_PRE_GAME_EXIT` 复位 `gameStarted`。
 
 ## 变更与排错记录
+
+- **2026-12-29｜Phase 3A 里角色第一批 #19/#21–#26 实装与多轮终审修复（v0.4.0）**
+  - 完成 7 位里角色遗物（#19 里抹大拉、#21 里犹大、#22 里小蓝人、#23 里夏娃、#24 里参孙、#25 里阿撒泻勒、#26 里拉撒路）、补齐 `Utils.MakeEntityRef`/`PointToSegmentDistance` 与双版本 Mock，接入 `main.lua` 累计 27/34 并升至 `v0.4.0`（含 `test_e2e_phase3a.lua`）。
+  - 三轮独立真机对照审查共闭环 13 Critical + 12 Important 缺陷：统一 15 模块修复 LuaBridge 可调用表 `EntityRef`/`BitSet128` 失效；修正里抹大拉碰撞无敌帧时机与一击必杀兼容、里犹大 `GetActiveMaxCharge` 与延后返充、里小蓝人 `GRID_POOP` 落地承接防自反应及续档自然便便快照、里夏娃碰撞返回值/`1.0.12e` 乘区回调与联机续档守卫、里参孙 `slot=-1` 与沙漏归零回滚、里阿撒 `1.0.12e` 折射防递归与无害血雾、里拉撒路续档防叠加与房间清场自动翻转隔离。
+  - 全量验证通过：`validate_mod.py`、`1.0.12e`（40/40 套件 288/288）、`repentance_plus`（40/40 套件 288/288）与 `build.ps1`（`ApexRelics-v0.4.0-phase3a.zip`，87/87 POSIX 项，0 禁用项）。
 
 - **2026-12-29｜Phase 2B 表角色 #10/#12–#17 补齐、统一基础属性与双轮终审修复（v0.3.0）**
   - 新增 `scripts/core/base_stats.lua` 与全 34 角色 `registry.lua` 精准手感基础属性及 EID 绿字首行；补齐剩余 7 位表角色（#10 伊甸、#12 莉莉丝、#13 店长、#14 亚玻伦、#15 遗骸、#16 伯大尼、#17 雅各与以扫），全部 17 位表角色完结并升级 `v0.3.0`（20/34）。
