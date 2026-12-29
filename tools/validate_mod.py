@@ -19,6 +19,7 @@ REQUIRED_EFFECT_PAIRS = [
     ("resources/gfx/effects/apex_q5_aura.png", "resources/gfx/effects/apex_q5_aura.anm2", None),
     ("resources/gfx/effects/apex_altar_base.png", "resources/gfx/effects/apex_altar_base.anm2", None),
     ("resources/gfx/ui/apex_q5_badge.png", "resources/gfx/ui/apex_q5_badge.anm2", (10, 10)),
+    ("content/gfx/apex_death_items.png", "content/gfx/death_items.anm2", (128, 80)),
 ]
 
 REQUIRED_WAVS = [
@@ -106,6 +107,8 @@ def validate(skip_assets: bool) -> list[str]:
             errors.append("content/items.xml must declare gfxroot=\"gfx/items/\"")
         if items_root.attrib.get("version") != "1":
             errors.append("content/items.xml must declare version=\"1\"")
+        if items_root.attrib.get("deathanm2") != "gfx/death_items.anm2":
+            errors.append("content/items.xml must declare deathanm2=\"gfx/death_items.anm2\"")
 
         passives = items_root.findall("passive")
         non_passives = [child.tag for child in items_root if child.tag != "passive"]
@@ -124,8 +127,8 @@ def validate(skip_assets: bool) -> list[str]:
             tags = elem.attrib.get("tags", "").split()
             cache = elem.attrib.get("cache", "").strip()
 
-            if "id" in elem.attrib:
-                errors.append(f"Item '{name or idx}' must omit id attribute for dynamic assignment")
+            if elem.attrib.get("id", "").strip() != str(idx):
+                errors.append(f"Item '{name or idx}' must declare mod-local id=\"{idx}\" for death_items.anm2 frame mapping, got '{elem.attrib.get('id', '')}'")
             if not name:
                 errors.append(f"Passive #{idx} is missing a name attribute")
             elif name in seen_names:
@@ -215,7 +218,14 @@ def validate(skip_assets: bool) -> list[str]:
             check_png(f"resources/gfx/items/collectibles/{gfx}", (32, 32), errors)
         for png_rel, anm2_rel, expected_size in REQUIRED_EFFECT_PAIRS:
             check_png(png_rel, expected_size, errors)
-            read_xml(MOD_ROOT / anm2_rel, errors)
+            anm2_root = read_xml(MOD_ROOT / anm2_rel, errors)
+            if anm2_rel == "content/gfx/death_items.anm2" and anm2_root is not None:
+                anim = anm2_root.find("./Animations/Animation")
+                if anim is None or anim.attrib.get("FrameNum") != str(EXPECTED_ITEM_COUNT + 1):
+                    errors.append(f"content/gfx/death_items.anm2 must declare FrameNum=\"{EXPECTED_ITEM_COUNT + 1}\"")
+                frames = anm2_root.findall("./Animations/Animation/LayerAnimations/LayerAnimation/Frame")
+                if len(frames) != EXPECTED_ITEM_COUNT + 1:
+                    errors.append(f"content/gfx/death_items.anm2 must contain {EXPECTED_ITEM_COUNT + 1} frames (0..{EXPECTED_ITEM_COUNT}), found {len(frames)}")
         for png_rel, anm2_rel in gb_assets:
             check_png(png_rel, None, errors)
             read_xml(MOD_ROOT / anm2_rel, errors)

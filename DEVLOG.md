@@ -2,7 +2,7 @@
 
 ## 已知坑与约束
 
-1. `content/items.xml` 须内联 `quality="4" tags="quest" cache="all"` 且省去手动 `id`（禁建 `items_metadata.xml`）；`content/itempools.xml` 根节点严格区分大小写须为 `<ItemPools></ItemPools>` 保持空节点；`content/giantbook.xml` 须用 `<giantbook anm2root="..."><entry .../></giantbook>`。
+1. `content/items.xml` 须内联 `quality="4" tags="quest" cache="all"` 并配 `deathanm2="gfx/death_items.anm2"` 与模块内 `id="1".."34"`（映射到 0-indexed 暂停/死亡 16×16 图标帧，不冲突原版/他 Mod，禁建 `items_metadata.xml`）；`content/itempools.xml` 根节点须为 `<ItemPools></ItemPools>` 保持空节点；`content/giantbook.xml` 须用 `<giantbook anm2root="..."><entry .../></giantbook>`。
 2. EID `addIcon` 为 8 参数 `(shortcut, anim, frame, w, h, leftOffset, topOffset, sprite)`；ANM2 `Sprite:SetFrame` 按完整时间轴帧数取模而非关键帧数。
 3. 实体追踪须用 `Utils.GetEntityKey`（`GetPtrHash:InitSeed`）+ `Exists()` 而非 userdata 引用；`pickup:GetData()` 跨房与续档清空，未付费祭坛、自然底座、已开箱与已毁赌博机须按 `tostring(InitSeed)` 持久化至 `SaveManager`。
 4. 红心上限须用 `GetEffectiveMaxHearts()`（计入骨心），致死总血量计为 `hearts + soulHearts + boneHearts`；`MC_PRE_TRIGGER_PLAYER_DEATH` 无 `customtags="revive"` 返回 `false` 会删档，锁血须同步拦截并给 `MC_POST_PLAYER_ADD_HEARTS` 加重入守卫。

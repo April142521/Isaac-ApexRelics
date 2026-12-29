@@ -1,40 +1,40 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<items gfxroot="gfx/items/" version="1">
+<items gfxroot="gfx/items/" version="1" deathanm2="gfx/death_items.anm2">
     <!-- Normal Characters (1-17) -->
-    <passive name="Genesis Die" description="Rerolls carve eternity" gfx="collectibles_apex_01_genesis_die.png" quality="4" tags="quest" cache="all" />
-    <passive name="Chalice of Overflow" description="Mercy spills into wrath" gfx="collectibles_apex_02_chalice_of_overflow.png" quality="4" tags="quest" cache="all" />
-    <passive name="Loaded Signet" description="Fate obeys the house" gfx="collectibles_apex_03_loaded_signet.png" quality="4" tags="quest" cache="all" />
-    <passive name="Thirty Pieces" description="Silver buys betrayal" gfx="collectibles_apex_04_thirty_pieces.png" quality="4" tags="quest" cache="all" />
-    <passive name="Crown of Asphyxia" description="Breath turned to spirit" gfx="collectibles_apex_05_crown_of_asphyxia.png" quality="4" tags="quest" cache="all" />
-    <passive name="Core of the Forbidden" description="Blood summons the murder" gfx="collectibles_apex_06_core_of_the_forbidden.png" quality="4" tags="quest" cache="all" />
-    <passive name="Pillars of Gaza" description="Ruin answers every wound" gfx="collectibles_apex_07_pillars_of_gaza.png" quality="4" tags="quest" cache="all" />
-    <passive name="Wings of Gehenna" description="Ashes ignite on release" gfx="collectibles_apex_08_wings_of_gehenna.png" quality="4" tags="quest" cache="all" />
-    <passive name="Shroud of Rebirth" description="Death pays its tithe" gfx="collectibles_apex_09_shroud_of_rebirth.png" quality="4" tags="quest" cache="all" />
-    <passive name="Prime Seed" description="Compile the beginning" gfx="collectibles_apex_10_prime_seed.png" quality="4" tags="quest" cache="all" />
-    <passive name="Lantern of the Beyond" description="Pass through the veil" gfx="collectibles_apex_11_lantern_of_the_beyond.png" quality="4" tags="quest" cache="all" />
-    <passive name="Primeval Womb" description="The brood echoes on" gfx="collectibles_apex_12_primeval_womb.png" quality="4" tags="quest" cache="all" />
-    <passive name="Midas Vault" description="Coin is cartridge" gfx="collectibles_apex_13_midas_vault.png" quality="4" tags="quest" cache="all" />
-    <passive name="Singularity Core" description="All matter bends inward" gfx="collectibles_apex_14_singularity_core.png" quality="4" tags="quest" cache="all" />
-    <passive name="Marrow Resonance" description="Two halves, one strike" gfx="collectibles_apex_15_marrow_resonance.png" quality="4" tags="quest" cache="all" />
-    <passive name="Codex of Seraphim" description="Flames ascend in choir" gfx="collectibles_apex_16_codex_of_seraphim.png" quality="4" tags="quest" cache="all" />
-    <passive name="Twinbound Knot" description="Bound by searing light" gfx="collectibles_apex_17_twinbound_knot.png" quality="4" tags="quest" cache="all" />
+    <passive id="1" name="Genesis Die" description="Rerolls carve eternity" gfx="collectibles_apex_01_genesis_die.png" quality="4" tags="quest" cache="all" />
+    <passive id="2" name="Chalice of Overflow" description="Mercy spills into wrath" gfx="collectibles_apex_02_chalice_of_overflow.png" quality="4" tags="quest" cache="all" />
+    <passive id="3" name="Loaded Signet" description="Fate obeys the house" gfx="collectibles_apex_03_loaded_signet.png" quality="4" tags="quest" cache="all" />
+    <passive id="4" name="Thirty Pieces" description="Silver buys betrayal" gfx="collectibles_apex_04_thirty_pieces.png" quality="4" tags="quest" cache="all" />
+    <passive id="5" name="Crown of Asphyxia" description="Breath turned to spirit" gfx="collectibles_apex_05_crown_of_asphyxia.png" quality="4" tags="quest" cache="all" />
+    <passive id="6" name="Core of the Forbidden" description="Blood summons the murder" gfx="collectibles_apex_06_core_of_the_forbidden.png" quality="4" tags="quest" cache="all" />
+    <passive id="7" name="Pillars of Gaza" description="Ruin answers every wound" gfx="collectibles_apex_07_pillars_of_gaza.png" quality="4" tags="quest" cache="all" />
+    <passive id="8" name="Wings of Gehenna" description="Ashes ignite on release" gfx="collectibles_apex_08_wings_of_gehenna.png" quality="4" tags="quest" cache="all" />
+    <passive id="9" name="Shroud of Rebirth" description="Death pays its tithe" gfx="collectibles_apex_09_shroud_of_rebirth.png" quality="4" tags="quest" cache="all" />
+    <passive id="10" name="Prime Seed" description="Compile the beginning" gfx="collectibles_apex_10_prime_seed.png" quality="4" tags="quest" cache="all" />
+    <passive id="11" name="Lantern of the Beyond" description="Pass through the veil" gfx="collectibles_apex_11_lantern_of_the_beyond.png" quality="4" tags="quest" cache="all" />
+    <passive id="12" name="Primeval Womb" description="The brood echoes on" gfx="collectibles_apex_12_primeval_womb.png" quality="4" tags="quest" cache="all" />
+    <passive id="13" name="Midas Vault" description="Coin is cartridge" gfx="collectibles_apex_13_midas_vault.png" quality="4" tags="quest" cache="all" />
+    <passive id="14" name="Singularity Core" description="All matter bends inward" gfx="collectibles_apex_14_singularity_core.png" quality="4" tags="quest" cache="all" />
+    <passive id="15" name="Marrow Resonance" description="Two halves, one strike" gfx="collectibles_apex_15_marrow_resonance.png" quality="4" tags="quest" cache="all" />
+    <passive id="16" name="Codex of Seraphim" description="Flames ascend in choir" gfx="collectibles_apex_16_codex_of_seraphim.png" quality="4" tags="quest" cache="all" />
+    <passive id="17" name="Twinbound Knot" description="Bound by searing light" gfx="collectibles_apex_17_twinbound_knot.png" quality="4" tags="quest" cache="all" />
 
     <!-- Tainted Characters (18-34) -->
-    <passive name="Echoing Chest" description="What you leave endures" gfx="collectibles_apex_18_echoing_chest.png" quality="4" tags="quest" cache="all" />
-    <passive name="Ardour's Embrace" description="Love breaks the stone" gfx="collectibles_apex_19_ardours_embrace.png" quality="4" tags="quest" cache="all" />
-    <passive name="Philosopher's Crucible" description="Refine without loss" gfx="collectibles_apex_20_philosophers_crucible.png" quality="4" tags="quest" cache="all" />
-    <passive name="Nightfall Verdict" description="Shadows strike twice" gfx="collectibles_apex_21_nightfall_verdict.png" quality="4" tags="quest" cache="all" />
-    <passive name="Elemental Cesspool" description="Filth meets alchemy" gfx="collectibles_apex_22_elemental_cesspool.png" quality="4" tags="quest" cache="all" />
-    <passive name="Crimson Brood" description="Clots crowned in iron" gfx="collectibles_apex_23_crimson_brood.png" quality="4" tags="quest" cache="all" />
-    <passive name="Berserker's Jawbone" description="Fury cleaves the earth" gfx="collectibles_apex_24_berserkers_jawbone.png" quality="4" tags="quest" cache="all" />
-    <passive name="Covenant of Hemoptysis" description="Blight forks in crimson" gfx="collectibles_apex_25_covenant_of_hemoptysis.png" quality="4" tags="quest" cache="all" />
-    <passive name="Hourglass of Duality" description="Two lives turn as one" gfx="collectibles_apex_26_hourglass_of_duality.png" quality="4" tags="quest" cache="all" />
-    <passive name="Glitch Kernel" description="Entropy ascends" gfx="collectibles_apex_27_glitch_kernel.png" quality="4" tags="quest" cache="all" />
-    <passive name="Shattered Sanctity" description="Perfection burns bright" gfx="collectibles_apex_28_shattered_sanctity.png" quality="4" tags="quest" cache="all" />
-    <passive name="Umbilical Scourge" description="Rhythm rends the air" gfx="collectibles_apex_29_umbilical_scourge.png" quality="4" tags="quest" cache="all" />
-    <passive name="Sovereign Black Card" description="Every purchase compounds" gfx="collectibles_apex_30_sovereign_black_card.png" quality="4" tags="quest" cache="all" />
-    <passive name="Plague of the Abyss" description="The swarm mutates" gfx="collectibles_apex_31_plague_of_the_abyss.png" quality="4" tags="quest" cache="all" />
-    <passive name="Meteoric Ossuary" description="Bones fall like stars" gfx="collectibles_apex_32_meteoric_ossuary.png" quality="4" tags="quest" cache="all" />
-    <passive name="Seal of Solomon" description="Wishes leave embers" gfx="collectibles_apex_33_seal_of_solomon.png" quality="4" tags="quest" cache="all" />
-    <passive name="Chains of Reckoning" description="Ride the dark revenant" gfx="collectibles_apex_34_chains_of_reckoning.png" quality="4" tags="quest" cache="all" />
+    <passive id="18" name="Echoing Chest" description="What you leave endures" gfx="collectibles_apex_18_echoing_chest.png" quality="4" tags="quest" cache="all" />
+    <passive id="19" name="Ardour's Embrace" description="Love breaks the stone" gfx="collectibles_apex_19_ardours_embrace.png" quality="4" tags="quest" cache="all" />
+    <passive id="20" name="Philosopher's Crucible" description="Refine without loss" gfx="collectibles_apex_20_philosophers_crucible.png" quality="4" tags="quest" cache="all" />
+    <passive id="21" name="Nightfall Verdict" description="Shadows strike twice" gfx="collectibles_apex_21_nightfall_verdict.png" quality="4" tags="quest" cache="all" />
+    <passive id="22" name="Elemental Cesspool" description="Filth meets alchemy" gfx="collectibles_apex_22_elemental_cesspool.png" quality="4" tags="quest" cache="all" />
+    <passive id="23" name="Crimson Brood" description="Clots crowned in iron" gfx="collectibles_apex_23_crimson_brood.png" quality="4" tags="quest" cache="all" />
+    <passive id="24" name="Berserker's Jawbone" description="Fury cleaves the earth" gfx="collectibles_apex_24_berserkers_jawbone.png" quality="4" tags="quest" cache="all" />
+    <passive id="25" name="Covenant of Hemoptysis" description="Blight forks in crimson" gfx="collectibles_apex_25_covenant_of_hemoptysis.png" quality="4" tags="quest" cache="all" />
+    <passive id="26" name="Hourglass of Duality" description="Two lives turn as one" gfx="collectibles_apex_26_hourglass_of_duality.png" quality="4" tags="quest" cache="all" />
+    <passive id="27" name="Glitch Kernel" description="Entropy ascends" gfx="collectibles_apex_27_glitch_kernel.png" quality="4" tags="quest" cache="all" />
+    <passive id="28" name="Shattered Sanctity" description="Perfection burns bright" gfx="collectibles_apex_28_shattered_sanctity.png" quality="4" tags="quest" cache="all" />
+    <passive id="29" name="Umbilical Scourge" description="Rhythm rends the air" gfx="collectibles_apex_29_umbilical_scourge.png" quality="4" tags="quest" cache="all" />
+    <passive id="30" name="Sovereign Black Card" description="Every purchase compounds" gfx="collectibles_apex_30_sovereign_black_card.png" quality="4" tags="quest" cache="all" />
+    <passive id="31" name="Plague of the Abyss" description="The swarm mutates" gfx="collectibles_apex_31_plague_of_the_abyss.png" quality="4" tags="quest" cache="all" />
+    <passive id="32" name="Meteoric Ossuary" description="Bones fall like stars" gfx="collectibles_apex_32_meteoric_ossuary.png" quality="4" tags="quest" cache="all" />
+    <passive id="33" name="Seal of Solomon" description="Wishes leave embers" gfx="collectibles_apex_33_seal_of_solomon.png" quality="4" tags="quest" cache="all" />
+    <passive id="34" name="Chains of Reckoning" description="Ride the dark revenant" gfx="collectibles_apex_34_chains_of_reckoning.png" quality="4" tags="quest" cache="all" />
 </items>

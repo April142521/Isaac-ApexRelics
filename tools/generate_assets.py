@@ -13,6 +13,7 @@ from PIL import Image, ImageDraw
 
 MOD_ROOT = Path(__file__).resolve().parent.parent
 ITEMS_XML = MOD_ROOT / "content" / "items.xml"
+CONTENT_GFX_DIR = MOD_ROOT / "content" / "gfx"
 COLLECTIBLES_DIR = MOD_ROOT / "resources" / "gfx" / "items" / "collectibles"
 EFFECTS_DIR = MOD_ROOT / "resources" / "gfx" / "effects"
 UI_DIR = MOD_ROOT / "resources" / "gfx" / "ui"
@@ -1049,8 +1050,147 @@ def generate_sfx_assets() -> None:
     write_wav(SFX_DIR / "apex_altar_pay.wav", pay_buf, sr)
 
 
+def downscale_collectible_to_death_icon(src: Image.Image) -> Image.Image:
+    """Convert a 32x32 collectible sprite into a crisp 16x16 Pause/Death/Collection icon."""
+    im = src.convert("RGBA")
+    px = im.load()
+    # Keep connected components >= 12px to drop floating 1-3px corner glints at 16x16 scale.
+    visited: set[tuple[int, int]] = set()
+    keep: set[tuple[int, int]] = set()
+    for y in range(32):
+        for x in range(32):
+            if px[x, y][3] >= 128 and (x, y) not in visited:
+                comp: list[tuple[int, int]] = []
+                stack = [(x, y)]
+                visited.add((x, y))
+                while stack:
+                    cx, cy = stack.pop()
+                    comp.append((cx, cy))
+                    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+                        nx, ny = cx + dx, cy + dy
+                        if 0 <= nx < 32 and 0 <= ny < 32 and (nx, ny) not in visited and px[nx, ny][3] >= 128:
+                            visited.add((nx, ny))
+                            stack.append((nx, ny))
+                if len(comp) >= 12:
+                    keep.update(comp)
+
+    out = Image.new("RGBA", (16, 16), C_NONE)
+    ink = (44, 32, 32, 255)
+    for gy in range(16):
+        for gx in range(16):
+            blk = [
+                px[gx * 2 + dx, gy * 2 + dy]
+                for dy in range(2)
+                for dx in range(2)
+                if (gx * 2 + dx, gy * 2 + dy) in keep
+            ]
+            if len(blk) < 2:
+                continue
+            fills = [c for c in blk if (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) >= 42]
+            if fills and len(fills) >= len(blk) / 2:
+                best = max(fills, key=lambda c: (max(c[:3]) - min(c[:3])) * 1.2 + (c[0] + c[1] + c[2]) / 3.0)
+                out.putpixel((gx, gy), (best[0], best[1], best[2], 255))
+            else:
+                out.putpixel((gx, gy), ink)
+
+    # Remove tiny 1-2px detached islands in 16x16 output
+    op = out.load()
+    visited16: set[tuple[int, int]] = set()
+    for y in range(16):
+        for x in range(16):
+            if op[x, y][3] > 0 and (x, y) not in visited16:
+                comp16: list[tuple[int, int]] = []
+                stack16 = [(x, y)]
+                visited16.add((x, y))
+                while stack16:
+                    cx, cy = stack16.pop()
+                    comp16.append((cx, cy))
+                    for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, -1), (-1, 1), (1, 1)):
+                        nx, ny = cx + dx, cy + dy
+                        if 0 <= nx < 16 and 0 <= ny < 16 and (nx, ny) not in visited16 and op[nx, ny][3] > 0:
+                            visited16.add((nx, ny))
+                            stack16.append((nx, ny))
+                if len(comp16) <= 2:
+                    for cx, cy in comp16:
+                        op[cx, cy] = C_NONE
+
+    # Ensure crisp 1px dark parchment-ink contour around colored edges
+    to_outline: list[tuple[int, int]] = []
+    for y in range(16):
+        for x in range(16):
+            if op[x, y][3] == 0:
+                for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                    nx, ny = x + dx, y + dy
+                    if 0 <= nx < 16 and 0 <= ny < 16 and op[nx, ny][3] > 0:
+                        r, g, b, _ = op[nx, ny]
+                        if (r + g + b) / 3.0 >= 50:
+                            to_outline.append((x, y))
+                            break
+    for x, y in to_outline:
+        op[x, y] = ink
+    return out
+
+
+def generate_death_items_assets(passives: list[ET.Element] | None = None) -> None:
+    """Generate 16x16 spritesheet + ANM2 for Pause Menu ('My Stuff!'), Death Screen, and Collection Page."""
+    CONTENT_GFX_DIR.mkdir(parents=True, exist_ok=True)
+    if passives is None:
+        passives = ET.parse(ITEMS_XML).getroot().findall("passive")
+    if len(passives) != 34:
+        raise RuntimeError(f"Expected 34 passive entries in {ITEMS_XML}, found {len(passives)}")
+
+    cols = 8
+    rows = 5  # 40 slots covers frames 0..34 (128x80 PNG)
+    sheet = Image.new("RGBA", (cols * 16, rows * 16), C_NONE)
+    frame_lines = [
+        '          <Frame XPosition="0" YPosition="0" XPivot="8" YPivot="8" XCrop="0" YCrop="0" Width="16" Height="16" XScale="100" YScale="100" Delay="1" Visible="false" RedTint="255" GreenTint="255" BlueTint="255" AlphaTint="255" RedOffset="0" GreenOffset="0" BlueOffset="0" Rotation="0" Interpolated="false"/>'
+    ]
+    for idx, elem in enumerate(passives, start=1):
+        gfx_path = COLLECTIBLES_DIR / elem.attrib["gfx"]
+        icon16 = downscale_collectible_to_death_icon(Image.open(gfx_path))
+        xc = (idx % cols) * 16
+        yc = (idx // cols) * 16
+        sheet.paste(icon16, (xc, yc))
+        frame_lines.append(
+            f'          <Frame XPosition="0" YPosition="0" XPivot="8" YPivot="8" XCrop="{xc}" YCrop="{yc}" Width="16" Height="16" XScale="100" YScale="100" Delay="1" Visible="true" RedTint="255" GreenTint="255" BlueTint="255" AlphaTint="255" RedOffset="0" GreenOffset="0" BlueOffset="0" Rotation="0" Interpolated="false"/>'
+        )
+
+    sheet.save(CONTENT_GFX_DIR / "apex_death_items.png")
+
+    anm2 = f"""<?xml version="1.0" encoding="UTF-8"?>
+<AnimatedActor>
+  <Info CreatedBy="ApexRelics" CreatedOn="2026-12-29" Version="1" Fps="30"/>
+  <Content>
+    <Spritesheets>
+      <Spritesheet Path="apex_death_items.png" Id="0"/>
+    </Spritesheets>
+    <Layers>
+      <Layer Name="Items" Id="0" SpritesheetId="0"/>
+    </Layers>
+    <Nulls/>
+    <Events/>
+  </Content>
+  <Animations DefaultAnimation="icons">
+    <Animation Name="icons" FrameNum="35" Loop="false">
+      <RootAnimation>
+        <Frame XPosition="0" YPosition="0" XScale="100" YScale="100" Delay="35" Visible="true" RedTint="255" GreenTint="255" BlueTint="255" AlphaTint="255" RedOffset="0" GreenOffset="0" BlueOffset="0" Rotation="0" Interpolated="false"/>
+      </RootAnimation>
+      <LayerAnimations>
+        <LayerAnimation LayerId="0" Visible="true">
+{chr(10).join(frame_lines)}
+        </LayerAnimation>
+      </LayerAnimations>
+      <NullAnimations/>
+      <Triggers/>
+    </Animation>
+  </Animations>
+</AnimatedActor>
+"""
+    (CONTENT_GFX_DIR / "death_items.anm2").write_text(anm2, encoding="utf-8")
+
+
 def main() -> None:
-    for directory in (COLLECTIBLES_DIR, EFFECTS_DIR, UI_DIR, GIANTBOOK_DIR, SFX_DIR):
+    for directory in (CONTENT_GFX_DIR, COLLECTIBLES_DIR, EFFECTS_DIR, UI_DIR, GIANTBOOK_DIR, SFX_DIR):
         directory.mkdir(parents=True, exist_ok=True)
 
     root = ET.parse(ITEMS_XML).getroot()
@@ -1068,6 +1208,7 @@ def main() -> None:
     generate_aura_assets()
     generate_altar_base_assets()
     generate_q5_badge_assets()
+    generate_death_items_assets(passives)
     generate_giantbook_assets()
     generate_sfx_assets()
 

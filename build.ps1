@@ -91,6 +91,8 @@ $RequiredEntries = New-Object 'System.Collections.Generic.List[string]'
     'ApexRelics/content/itempools.xml',
     'ApexRelics/content/giantbook.xml',
     'ApexRelics/content/sounds.xml',
+    'ApexRelics/content/gfx/death_items.anm2',
+    'ApexRelics/content/gfx/apex_death_items.png',
     'ApexRelics/scripts/core/altar_manager.lua',
     'ApexRelics/scripts/core/base_stats.lua',
     'ApexRelics/scripts/core/compat.lua',
