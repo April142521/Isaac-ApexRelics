@@ -37,6 +37,7 @@ local UtilsRef = defaultUtils
 local gameStarted = false
 local activeHitWindows = {}
 local inGlitchPoolScan = false
+local inHpProtectionLock = false
 
 local function isFinite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
@@ -391,7 +392,7 @@ local function fireDataPulse(player)
 end
 
 local function enforceHpProtectionLock(player, win)
-    if player == nil or win == nil or win.rerollConfirmed ~= true then
+    if inHpProtectionLock or player == nil or win == nil or win.rerollConfirmed ~= true then
         return false
     end
     if win.preTotalHalf <= win.hitDamageHalf then
@@ -402,19 +403,23 @@ local function enforceHpProtectionLock(player, win)
     if curTotal >= minAllowed then
         return false
     end
-    local deficit = minAllowed - curTotal
-    local curRed = (type(player.GetHearts) == "function") and (player:GetHearts() or 0) or 0
-    local effMaxRed = (type(player.GetEffectiveMaxHearts) == "function") and (player:GetEffectiveMaxHearts() or 0) or 0
-    local emptyRed = math.max(0, effMaxRed - curRed)
-    local redHeal = math.min(deficit, emptyRed)
-    if redHeal > 0 and type(player.AddHearts) == "function" then
-        pcall(player.AddHearts, player, redHeal)
-    end
-    local rem = deficit - redHeal
-    if rem > 0 and type(player.AddSoulHearts) == "function" then
-        pcall(player.AddSoulHearts, player, rem)
-    end
-    return true
+    inHpProtectionLock = true
+    local ok = pcall(function()
+        local deficit = minAllowed - curTotal
+        local curRed = (type(player.GetHearts) == "function") and (player:GetHearts() or 0) or 0
+        local effMaxRed = (type(player.GetEffectiveMaxHearts) == "function") and (player:GetEffectiveMaxHearts() or 0) or 0
+        local emptyRed = math.max(0, effMaxRed - curRed)
+        local redHeal = math.min(deficit, emptyRed)
+        if redHeal > 0 and type(player.AddHearts) == "function" then
+            pcall(player.AddHearts, player, redHeal)
+        end
+        local rem = deficit - redHeal
+        if rem > 0 and type(player.AddSoulHearts) == "function" then
+            pcall(player.AddSoulHearts, player, rem)
+        end
+    end)
+    inHpProtectionLock = false
+    return ok
 end
 
 local function findActiveRerollWindow(now)
@@ -442,6 +447,7 @@ end
 local function resetRuntimeState()
     activeHitWindows = {}
     inGlitchPoolScan = false
+    inHpProtectionLock = false
 end
 
 local function onEntityTakeDmgPlayer(_, entity, amount, flags)

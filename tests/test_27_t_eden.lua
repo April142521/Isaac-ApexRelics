@@ -273,6 +273,78 @@ return {
             "Unrelated post-hit GetCollectible on same frame must NOT be hijacked after reroll completes, got " .. tostring(postHitPedestal))
     end,
 
+    test_hp_protection_lock_reentrancy_and_broken_heart_cap = function()
+        local _, _, Registry = setup()
+        registerTestItems()
+
+        local def = Registry.GetByKey("t_eden")
+        local p = T.CreatePlayer(PlayerType.PLAYER_EDEN_B, { hearts = 4, maxHearts = 4, soulHearts = 4 }) -- preTotal = 8
+        p:AddCollectible(def.itemId, 0, true)
+        p:AddCollectible(102, 0, true, ItemPoolType.POOL_TREASURE)
+        T.SetPoolItems(ItemPoolType.POOL_TREASURE, { 103, 104 })
+
+        -- Wrap AddHearts & AddSoulHearts to synchronously fire MC_POST_PLAYER_ADD_HEARTS (exact real REPENTOGON behavior).
+        local baseAddHearts = p.AddHearts
+        local baseAddSoulHearts = p.AddSoulHearts
+        local soulHeartCap = nil
+        local addSoulCalls = 0
+        p.AddHearts = function(self, n)
+            baseAddHearts(self, n)
+            T.FireCallback(ModCallbacks.MC_POST_PLAYER_ADD_HEARTS, nil, self, n, 1, false)
+        end
+        p.AddSoulHearts = function(self, n)
+            addSoulCalls = addSoulCalls + 1
+            if soulHeartCap ~= nil then
+                self._soulHearts = math.max(0, math.min(soulHeartCap, (self._soulHearts or 0) + n))
+            else
+                baseAddSoulHearts(self, n)
+            end
+            T.FireCallback(ModCallbacks.MC_POST_PLAYER_ADD_HEARTS, nil, self, n, 4, false)
+        end
+
+        -- Case 1: Mixed empty red container (redHeal=1) + soul deficit (rem=4) must NOT double-grant Soul Hearts via re-entry!
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(260, 280), 20)
+        local mod = RegisterMod("SimTEdenReentry", 1)
+        mod:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, CallbackPriority.LATE, function(_, ent)
+            if ent == p then
+                -- Drop HP synchronously before RemoveCollectible so enforceHpProtectionLock sees redHeal=1, rem=4
+                p._maxHearts = 2
+                p._hearts = 1
+                p._soulHearts = 0
+                p:RemoveCollectible(102)
+            end
+        end, EntityType.ENTITY_PLAYER)
+
+        p:TakeDamage(1, 0, EntityRef(foe), 0)
+        assert(addSoulCalls == 1,
+            "Synchronous MC_POST_PLAYER_ADD_HEARTS during AddHearts must NOT re-enter and double-grant Soul Hearts, calls=" .. tostring(addSoulCalls))
+        assert(p:GetHearts() == 2 and p:GetSoulHearts() == 4,
+            "Expected exact 2 red + 4 soul (= 6 half-hearts), got red=" .. tostring(p:GetHearts()) .. " soul=" .. tostring(p:GetSoulHearts()))
+
+        -- Case 2: Broken-Heart cap preventing AddSoulHearts from reaching minAllowed must NOT cause infinite recursion / stack overflow!
+        T.AdvanceFrames(100)
+        p._invulnFrames = 0
+        p._maxHearts = 2
+        p._hearts = 2
+        p._soulHearts = 6 -- preTotal = 8, minAllowed = 6
+        soulHeartCap = 2 -- capped at 2 red + 2 soul = 4 < 6 (cannot reach minAllowed!)
+        addSoulCalls = 0
+        p:AddCollectible(103, 0, true, ItemPoolType.POOL_TREASURE)
+
+        local mod2 = RegisterMod("SimTEdenBrokenCap", 1)
+        mod2:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, CallbackPriority.LATE, function(_, ent)
+            if ent == p then
+                p._hearts = 2
+                p._soulHearts = 0
+                p:RemoveCollectible(103)
+            end
+        end, EntityType.ENTITY_PLAYER)
+
+        local okNoOverflow, err = pcall(p.TakeDamage, p, 1, 0, EntityRef(foe), 0)
+        assert(okNoOverflow, "Capped max HP during MC_POST_PLAYER_ADD_HEARTS must NEVER stack overflow: " .. tostring(err))
+        assert(addSoulCalls <= 2, "Bounded AddSoulHearts calls expected under HP cap, got " .. tostring(addSoulCalls))
+    end,
+
     test_warm_continue_and_reinit_cleanup = function()
         local mod, Compat, Registry, SaveManager, Utils, GlitchKernel = setup()
         T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)

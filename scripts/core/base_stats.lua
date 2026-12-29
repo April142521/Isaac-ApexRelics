@@ -161,15 +161,16 @@ local function onEvaluateCache(_, player, cacheFlag)
     local isTaintedSoul = (PlayerType ~= nil and pt == PlayerType.PLAYER_THESOUL_B)
     local twinForSoul = nil
     if isTaintedSoul then
+        local selfHash = utils.GetPtrHash(player)
         if type(player.GetMainTwin) == "function" then
             local okM, mainTwin = pcall(player.GetMainTwin, player)
-            if okM and mainTwin ~= nil and mainTwin ~= player then
+            if okM and mainTwin ~= nil and utils.GetPtrHash(mainTwin) ~= selfHash then
                 twinForSoul = mainTwin
             end
         end
         if twinForSoul == nil and type(player.GetOtherTwin) == "function" then
             local okO, otherTwin = pcall(player.GetOtherTwin, player)
-            if okO and otherTwin ~= nil and otherTwin ~= player then
+            if okO and otherTwin ~= nil and utils.GetPtrHash(otherTwin) ~= selfHash then
                 twinForSoul = otherTwin
             end
         end

@@ -46,6 +46,7 @@ local lastSyncedStacks = {}
 local lastStrikeFrame = {}
 local lastEnemyHitFrame = {}
 local fifthCritFrameByEnemy = {}
+local syntheticFifthFrameByEnemy = {}
 local activeWhipUntilByGello = {}
 local lastLaunchBoostFrame = {}
 local inWhipSlash = false
@@ -365,7 +366,12 @@ local function processWhipStrike(owner, target, rawDamage, fromTakeDmg)
         if not fromTakeDmg then
             return nil
         end
-        -- Avoid 4x-4.5x double hit when a 5th-hit Twin-Whip synthetic crit already fired on this strike.
+        -- Cancel the redundant vanilla melee hit when collision-first 5th hit already dealt synthetic 2.5x crit.
+        local prevSynth = syntheticFifthFrameByEnemy[enemyKey]
+        if prevSynth ~= nil and (now - prevSynth) <= 1 then
+            syntheticFifthFrameByEnemy[enemyKey] = nil
+            return false
+        end
         if fifthCritFrameByEnemy[enemyKey] == now then
             return nil
         end
@@ -380,6 +386,11 @@ local function processWhipStrike(owner, target, rawDamage, fromTakeDmg)
     if (now - prevSlotFrame) < STRIKE_DEBOUNCE_FRAMES then
         if not fromTakeDmg then
             return nil
+        end
+        local prevSynth = syntheticFifthFrameByEnemy[enemyKey]
+        if prevSynth ~= nil and (now - prevSynth) <= 1 then
+            syntheticFifthFrameByEnemy[enemyKey] = nil
+            return false
         end
         if fifthCritFrameByEnemy[enemyKey] == now then
             return nil
@@ -409,6 +420,7 @@ local function processWhipStrike(owner, target, rawDamage, fromTakeDmg)
         if fromTakeDmg then
             return { Damage = baseDmg * TWIN_WHIP_CRIT_MULT }
         else
+            syntheticFifthFrameByEnemy[enemyKey] = now
             inWhipSlash = true
             if type(target.TakeDamage) == "function" then
                 pcall(target.TakeDamage, target, baseDmg * TWIN_WHIP_CRIT_MULT, 0, utils.MakeEntityRef(owner), 0)
@@ -445,6 +457,7 @@ local function resetRuntimeState()
     lastStrikeFrame = {}
     lastEnemyHitFrame = {}
     fifthCritFrameByEnemy = {}
+    syntheticFifthFrameByEnemy = {}
     activeWhipUntilByGello = {}
     lastLaunchBoostFrame = {}
     inWhipSlash = false
@@ -577,6 +590,7 @@ local function onPostNewRoom()
     lastStrikeFrame = {}
     lastEnemyHitFrame = {}
     fifthCritFrameByEnemy = {}
+    syntheticFifthFrameByEnemy = {}
     activeWhipUntilByGello = {}
     lastLaunchBoostFrame = {}
     inWhipSlash = false

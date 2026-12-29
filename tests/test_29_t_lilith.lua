@@ -214,4 +214,53 @@ return {
         assert(colAtDest == GridCollisionClass.COLLISION_NONE,
             "Twin-Whip pull must NEVER shove a grounded enemy onto a pit/rock tile, got collision=" .. tostring(colAtDest))
     end,
+
+    test_fifth_hit_collision_before_take_dmg_cancels_redundant_vanilla_hit = function()
+        local _, _, Registry = setup()
+        local def = Registry.GetByKey("t_lilith")
+        local p = T.CreatePlayer(PlayerType.PLAYER_LILITH_B, { position = Vector(260, 280), damage = 10.0 })
+        p:AddCollectible(def.itemId, 0, true)
+
+        local gello = T.SpawnFamiliar(FamiliarVariant.UMBILICAL_BABY, 0, Vector(315, 280), p, { velocity = Vector(12, 0) })
+        local primary = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(330, 280), 1000)
+
+        -- Hits 1..4 via normal TakeDamage
+        for _ = 1, 4 do
+            T.AdvanceFrames(12)
+            gello.Velocity = Vector(12, 0)
+            T.TriggerFamiliarUpdate(gello)
+            primary:TakeDamage(20, 0, EntityRef(p), 0, EntityRef(gello))
+        end
+
+        -- Hit #5 (same frame): MC_POST_FAMILIAR_COLLISION fires BEFORE MC_ENTITY_TAKE_DMG!
+        T.AdvanceFrames(12)
+        gello.Velocity = Vector(12, 0)
+        T.TriggerFamiliarUpdate(gello)
+        local hpBefore5 = primary.HitPoints
+        T.TriggerFamiliarCollision(gello, primary, false) -- synthetic 2.5 * 20 = 50 damage
+        primary:TakeDamage(20, 0, EntityRef(p), 0, EntityRef(gello)) -- redundant vanilla 1.0x hit -> MUST be cancelled!
+        local dealt5 = hpBefore5 - primary.HitPoints
+        assert(approxEqual(dealt5, 50.0, 1e-2),
+            "5th hit (collision before same-frame TakeDamage) must deal strictly 2.5x (50), not 3.5x (70), got " .. tostring(dealt5))
+
+        -- Hits 6..9
+        for _ = 6, 9 do
+            T.AdvanceFrames(12)
+            gello.Velocity = Vector(12, 0)
+            T.TriggerFamiliarUpdate(gello)
+            primary:TakeDamage(20, 0, EntityRef(p), 0, EntityRef(gello))
+        end
+
+        -- Hit #10 (now+1): MC_POST_FAMILIAR_COLLISION fires 1 frame BEFORE MC_ENTITY_TAKE_DMG!
+        T.AdvanceFrames(12)
+        gello.Velocity = Vector(12, 0)
+        T.TriggerFamiliarUpdate(gello)
+        local hpBefore10 = primary.HitPoints
+        T.TriggerFamiliarCollision(gello, primary, false) -- synthetic 2.5 * 20 = 50 damage
+        T.AdvanceFrames(1)
+        primary:TakeDamage(20, 0, EntityRef(p), 0, EntityRef(gello)) -- redundant vanilla 1.0x hit at now+1 -> MUST be cancelled!
+        local dealt10 = hpBefore10 - primary.HitPoints
+        assert(approxEqual(dealt10, 50.0, 1e-2),
+            "10th hit (collision before next-frame TakeDamage) must deal strictly 2.5x (50), not 3.5x (70), got " .. tostring(dealt10))
+    end,
 }

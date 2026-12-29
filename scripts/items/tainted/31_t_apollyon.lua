@@ -57,6 +57,8 @@ local lastLocustHitByEnemy = {}
 local countedKills = {}
 local sessionWorkersReconciled = {}
 local spawningWorkerLocust = false
+local capturingAddLocust = false
+local capturedAddLocust = nil
 local inLocustMutation = false
 local fallbackRelicData = {}
 
@@ -495,9 +497,19 @@ local function createAbyssLocust(owner, subType, pos)
     end
     local spawnPos = pos or owner.Position or Vector(320, 280)
     if type(owner.AddLocust) == "function" then
+        capturingAddLocust = true
+        capturedAddLocust = nil
         local okAdd, loc = pcall(owner.AddLocust, owner, subType or 0, spawnPos)
-        if okAdd and loc ~= nil then
-            return (type(loc.ToFamiliar) == "function" and loc:ToFamiliar()) or loc
+        local captured = capturedAddLocust
+        capturingAddLocust = false
+        capturedAddLocust = nil
+        if okAdd then
+            -- Real REPENTOGON EntityPlayer:AddLocust returns void (nil) on both 1.0.12e and Rep+;
+            -- never fall through to Isaac.Spawn when AddLocust succeeded or it would double-spawn.
+            if loc ~= nil then
+                return (type(loc.ToFamiliar) == "function" and loc:ToFamiliar()) or loc
+            end
+            return captured
         end
     end
     if Isaac ~= nil and type(Isaac.Spawn) == "function" then
@@ -599,9 +611,11 @@ local function reconcileLiveWorkersAndPrune(owner)
     for i = 1, #list do
         local loc = list[i]
         if loc ~= nil and (type(loc.Exists) ~= "function" or loc:Exists()) then
-            local d = getEntityData(loc)
-            if d ~= nil and d.ApexWorkerLocust == true and loc.InitSeed ~= nil then
-                newWorkerSeeds[tostring(loc.InitSeed)] = true
+            if isSameEntity(getUtils().ResolveOwnerPlayer(loc), owner) then
+                local d = getEntityData(loc)
+                if d ~= nil and d.ApexWorkerLocust == true and loc.InitSeed ~= nil then
+                    newWorkerSeeds[tostring(loc.InitSeed)] = true
+                end
             end
         end
     end
@@ -676,6 +690,9 @@ local function resetRuntimeState()
     lastLocustHitByEnemy = {}
     countedKills = {}
     sessionWorkersReconciled = {}
+    spawningWorkerLocust = false
+    capturingAddLocust = false
+    capturedAddLocust = nil
     inLocustMutation = false
 end
 
@@ -753,10 +770,20 @@ local function onFamiliarInit(_, familiar)
     if owner == nil then
         return
     end
+    if capturingAddLocust then
+        capturedAddLocust = familiar
+    end
     local d = getEntityData(familiar)
     if spawningWorkerLocust then
+        if Vector ~= nil then
+            familiar.SpriteScale = Vector(0.85, 0.85)
+        end
         if d ~= nil then
             d.ApexWorkerLocust = true
+        end
+        if familiar.InitSeed ~= nil then
+            local rData = getOrInitRelicData(owner)
+            rData.workerSeeds[tostring(familiar.InitSeed)] = true
         end
         return
     end

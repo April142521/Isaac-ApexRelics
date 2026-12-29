@@ -1824,7 +1824,8 @@ function MockIsaac.Reset(profile)
         local spawnPos = pos or self.Position or VectorCtor(320, 280)
         local loc = MockIsaac.SpawnFamiliar(FamiliarVariant.ABYSS_LOCUST, collectibleId or 0, spawnPos, self)
         loc._addedViaAddLocust = true
-        return loc
+        -- Real REPENTOGON EntityPlayer:AddLocust returns void (nil) on both 1.0.12e and Rep+.
+        return nil
     end
     function EntityPlayerMT:GetCollectibleCount()
         local total = 0
