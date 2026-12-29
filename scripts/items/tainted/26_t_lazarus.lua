@@ -54,7 +54,8 @@ local function cloneTearFlags(flags)
     if flags == nil then
         return nil
     end
-    if type(flags) == "userdata" and type(_G.BitSet128) == "function" then
+    -- Real Isaac LuaBridge exposes BitSet128 as a callable table (not type == "function").
+    if (type(flags) == "userdata" or type(flags) == "table") and _G.BitSet128 ~= nil then
         local ok, copy = pcall(function()
             return _G.BitSet128(flags.l, flags.h)
         end)
@@ -229,13 +230,7 @@ local function delayToTps(maxFireDelay)
 end
 
 local function makeEntityRef(entity)
-    if type(_G.EntityRef) == "function" and entity ~= nil then
-        local ok, ref = pcall(_G.EntityRef, entity)
-        if ok and ref ~= nil then
-            return ref
-        end
-    end
-    return { Entity = entity }
+    return getUtils().MakeEntityRef(entity)
 end
 
 local function getInactiveRawStats(player, slotKey, otherFormKey)

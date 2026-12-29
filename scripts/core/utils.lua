@@ -107,6 +107,17 @@ function Utils.GetEntityKey(entity)
     return tostring(hash) .. ":" .. tostring(seed)
 end
 
+-- Construct a real Isaac EntityRef safely (LuaBridge exposes EntityRef as a callable table, not a function).
+function Utils.MakeEntityRef(entity)
+    if entity ~= nil and _G.EntityRef ~= nil then
+        local ok, ref = pcall(_G.EntityRef, entity)
+        if ok and ref ~= nil then
+            return ref
+        end
+    end
+    return { Entity = entity }
+end
+
 function Utils.IsHostileEnemy(entity)
     if not isEntityAlive(entity) or type(entity.ToNPC) ~= "function" then
         return false

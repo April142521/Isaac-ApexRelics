@@ -253,7 +253,9 @@ local function ensureClotRegistered(clot, allowQuotaConsume)
         meta.ownerSlot = slotKey
     end
 
-    if allowQuotaConsume and gameStarted and not continueRestorePending and not meta.royal then
+    if allowQuotaConsume and gameStarted
+        and not (continueRestorePending and not continueRestoredSlots[slotKey])
+        and not meta.royal then
         local rData = getOrInitRelicData(owner)
         if (rData.pendingRoyalGuards or 0) > 0 then
             rData.pendingRoyalGuards = rData.pendingRoyalGuards - 1
@@ -358,6 +360,7 @@ end
 local function onPreGameExit()
     gameStarted = false
     roomTransitioning = true
+    continueRestorePending = false
     clotMeta = {}
     overdriveState = {}
     recentClotPeak = {}
@@ -628,9 +631,8 @@ local function onPostPeffectUpdate(_, player)
     local now = getFrameCount()
     local slotKey = getSlotKey(player)
 
-    if continueRestorePending then
+    if continueRestorePending and not continueRestoredSlots[slotKey] then
         restoreRoyalGuardsAfterContinue(player)
-        continueRestorePending = false
     end
 
     -- Track short 5f peak of owned clots for Sumptorium recall resilience

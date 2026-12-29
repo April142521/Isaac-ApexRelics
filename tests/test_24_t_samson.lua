@@ -237,4 +237,46 @@ return {
         assert(Jawbone.HasPoiseShield(player) == false,
             "Continuing mid-Berserk must NOT re-grant a free Poise Shield")
     end,
+
+    test_glowing_hourglass_rollback_to_zero_refreshes_cache_and_wave_uses_real_entity_ref = function()
+        local _Jawbone, Registry, SaveManager = setupModule()
+        local def = Registry.GetByKey("t_samson")
+        local player = T.CreatePlayer(PlayerType.PLAYER_SAMSON_B, {
+            position = Vector(150, 260),
+            damage = 5.0,
+            aimDirection = Vector(1, 0),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        -- Sync non-zero permDamage, then simulate Glowing Hourglass rolling permDamage back to 0
+        local rData = SaveManager.GetRelicData(player, "t_samson")
+        rData.permDamage = 1.8
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        rData.permDamage = 0.0
+        local evalCount = 0
+        local origEval = player.EvaluateItems
+        player.EvaluateItems = function(self, ...)
+            evalCount = evalCount + 1
+            return origEval(self, ...)
+        end
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(evalCount == 1,
+            "Rolling persisted permDamage back to 0 (e.g. Glowing Hourglass) must still trigger cache refresh, got evalCount=" .. evalCount)
+        player.EvaluateItems = origEval
+
+        -- Crimson Wave must pass real EntityRef
+        player:GetEffects():AddCollectibleEffect(CollectibleType.COLLECTIBLE_BERSERK, false, 1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        local knife = T.SpawnKnife(KnifeVariant.DONKEY_JAWBONE, 0, player.Position, player)
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(300, 260), 100)
+        for _ = 1, 3 do
+            knife:SetSwinging(true)
+            T.TriggerKnifeUpdate(knife)
+            knife:SetSwinging(false)
+            T.TriggerKnifeUpdate(knife)
+            T.AdvanceFrames(10)
+        end
+        assert(foe._lastDamageSource ~= nil and foe._lastDamageSource._isEntityRef == true,
+            "Crimson Wave TakeDamage must pass a real EntityRef")
+    end,
 }

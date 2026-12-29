@@ -276,4 +276,46 @@ return {
         assert(lazDead:GetDamageCooldown() == 0 and not foe:HasEntityFlags(EntityFlag.FLAG_SLOW),
             "Vanilla room-clear auto-flip must NOT fire active Flip invincibility/slow burst")
     end,
+
+    test_flip_clones_mutable_bitset128_by_value_and_passes_real_entity_ref = function()
+        local _Hourglass, Registry = setupModule()
+        local def = Registry.GetByKey("t_lazarus")
+
+        assert(type(_G.BitSet128) == "table", "Mock BitSet128 must be a LuaBridge-faithful callable table")
+        local mutableFlags = BitSet128(TearFlags.TEAR_HOMING, 0)
+        local lazAlive = T.CreatePlayer(PlayerType.PLAYER_LAZARUS_B, {
+            controllerIndex = 0,
+            position = Vector(200, 260),
+            activeItems = { [ActiveSlot.SLOT_POCKET] = CollectibleType.COLLECTIBLE_FLIP },
+            activeCharges = { [ActiveSlot.SLOT_POCKET] = 6 },
+            maxCharges = { [ActiveSlot.SLOT_POCKET] = 6 },
+        })
+        lazAlive.TearFlags = mutableFlags
+        local lazDead = T.CreatePlayer(PlayerType.PLAYER_LAZARUS2_B, {
+            controllerIndex = 0,
+            position = Vector(200, 260),
+            activeItems = { [ActiveSlot.SLOT_POCKET] = CollectibleType.COLLECTIBLE_FLIP },
+            activeCharges = { [ActiveSlot.SLOT_POCKET] = 0 },
+            maxCharges = { [ActiveSlot.SLOT_POCKET] = 6 },
+        })
+        lazAlive:SetFlippedForm(lazDead)
+        lazAlive:AddCollectible(def.itemId, 0, true)
+
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 260), 50)
+        lazAlive:UseActiveItem(CollectibleType.COLLECTIBLE_FLIP, 0, ActiveSlot.SLOT_POCKET)
+
+        -- Verify slow source passed a real EntityRef
+        assert(foe._statusEffects ~= nil and foe._statusEffects.slow ~= nil and foe._statusEffects.slow.source ~= nil
+            and foe._statusEffects.slow.source._isEntityRef == true,
+            "Flip AddSlowing must pass a real EntityRef")
+
+        -- Mutate original BitSet128 in-place (simulating Isaac reusing/mutating player.TearFlags userdata)
+        mutableFlags.l = 0
+        mutableFlags.h = 0
+
+        local tear = T.SpawnTear(lazDead.Position, Vector(10, 0), lazDead)
+        T.FireCallback(ModCallbacks.MC_POST_FIRE_TEAR, nil, tear)
+        assert(tear:HasTearFlags(TearFlags.TEAR_HOMING),
+            "Flip must value-clone BitSet128 via callable-table BitSet128(l, h) so later mutation cannot wipe inherited flags")
+    end,
 }

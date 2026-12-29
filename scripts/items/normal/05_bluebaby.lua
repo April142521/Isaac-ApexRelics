@@ -264,13 +264,7 @@ local function nextFloat(rng)
 end
 
 local function makeEntityRef(entity)
-    if type(_G.EntityRef) == "function" and entity ~= nil then
-        local ok, ref = pcall(_G.EntityRef, entity)
-        if ok and ref ~= nil then
-            return ref
-        end
-    end
-    return { Entity = entity }
+    return getUtils().MakeEntityRef(entity)
 end
 
 local function addTearFlag(target, flag)

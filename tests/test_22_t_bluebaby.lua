@@ -251,4 +251,64 @@ return {
         assert(rData.highTierCharges == chargesBeforeSingle - 1,
             "Single thrown normal poop must consume at most 1 highTierCharge (not 2 via duplicate spell node)")
     end,
+
+    test_single_thrown_poop_landing_as_grid_poop_never_self_reacts_and_continue_preserves_natural_poops = function()
+        local Cesspool, Registry, SaveManager = setupModule()
+        local def = Registry.GetByKey("t_bluebaby")
+        local player = T.CreatePlayer(PlayerType.PLAYER_BLUEBABY_B, {
+            soulHearts = 6,
+            damage = 4.0,
+            poopMana = 4,
+            position = Vector(200, 260),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        -- SPELL_BLACK aligns with EntityPoopVariant.BLACK & GridPoopVariant.BLACK ("poison")
+        assert(Cesspool.ClassifyPoopSpell(PoopSpellType.SPELL_BLACK) == "poison",
+            "SPELL_BLACK must classify as 'poison'")
+
+        -- Seed 4 highTierCharges
+        local rData = SaveManager.GetRelicData(player, "t_bluebaby")
+        rData.highTierCharges = 4
+
+        -- (1) Single thrown normal ENTITY_POOP promoted on frame T, then lands & converts to GRID_POOP on frame T+8
+        local ep = T.SpawnEntityPoop(EntityPoopVariant.NORMAL, Vector(280, 260), player)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Cesspool.GetReactionCount() == 0)
+        assert(rData.highTierCharges == 3, "Thrown normal poop should spend 1 highTierCharge")
+
+        T.AdvanceFrames(8)
+        ep:Remove()
+        T.AddPoop(Vector(284, 260), { variant = GridPoopVariant.NORMAL })
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Cesspool.GetReactionCount() == 0,
+            "Single thrown poop converting from ENTITY_POOP to GRID_POOP on landing must NEVER self-react!")
+        assert(rData.highTierCharges == 3,
+            "Landing GRID_POOP adopting its thrown ENTITY_POOP must NOT spend a 2nd highTierCharge, got " .. tostring(rData.highTierCharges))
+
+        -- (2) Real startup / Save & Continue callback order: MC_POST_NEW_ROOM -> MC_POST_GAME_STARTED(true)
+        T.ClearRoomEntities()
+        T.SetGridEntity(Vector(284, 260), nil)
+        T.AddPoop(Vector(160, 200), { variant = GridPoopVariant.NORMAL })
+        T.AddPoop(Vector(200, 200), { variant = GridPoopVariant.NORMAL })
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        local rDataAfter = SaveManager.GetRelicData(player, "t_bluebaby")
+        rDataAfter.highTierCharges = 4
+        T.AdvanceFrames(20)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Cesspool.GetReactionCount() == 0,
+            "MC_POST_NEW_ROOM -> MC_POST_GAME_STARTED(true) must preserve naturalGridPoops and NOT auto-react")
+        assert(rDataAfter.highTierCharges == 4,
+            "Natural poops on Continue room must NOT consume highTierCharges, got " .. tostring(rDataAfter.highTierCharges))
+
+        -- (3) Real EntityRef check on magma burst
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 260), 50)
+        T.SpawnEntityPoop(EntityPoopVariant.FLAMING, Vector(220, 260), player)
+        T.SpawnEntityPoop(EntityPoopVariant.STINKY, Vector(240, 260), player)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(foe._lastDamageSource ~= nil and foe._lastDamageSource._isEntityRef == true,
+            "Elemental reaction TakeDamage must pass a real EntityRef")
+    end,
 }

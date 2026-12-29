@@ -171,4 +171,32 @@ return {
         assert(slot == nil or slot.relicData == nil or slot.relicData.t_azazel == nil)
         assert(Hemoptysis.GetMistCount() == 0)
     end,
+
+    test_refraction_uses_real_entity_ref_and_rep_plus_sneeze_resolves_owner_player = function()
+        local _Hemoptysis, Registry = setupModule()
+        local def = Registry.GetByKey("t_azazel")
+        local player = T.CreatePlayer(PlayerType.PLAYER_AZAZEL_B, {
+            position = Vector(150, 260),
+            damage = 6.0,
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        local primary = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(250, 260), 100, {
+            entityFlags = EntityFlag.FLAG_BRIMSTONE_MARKED,
+        })
+        local near = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(330, 260), 50)
+        local thinBeam = T.SpawnLaser(LaserVariant.THIN_RED, player.Position, 0, player, { timeout = 15 })
+        T.TriggerLaserCollision(thinBeam, primary)
+        assert(near._lastDamageSource ~= nil and near._lastDamageSource._isEntityRef == true,
+            "Refraction burst TakeDamage must pass a real EntityRef")
+
+        -- Rep+ MC_POST_BRIMSTONE_SNEEZE passes Entity (e.g. player or familiar) and must resolve owner via ResolveOwnerPlayer
+        if ModCallbacks.MC_POST_BRIMSTONE_SNEEZE ~= nil then
+            local fam = T.SpawnFamiliar(FamiliarVariant.INCUBUS, 0, Vector(155, 260), player)
+            local sneezeTarget = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(230, 260), 50)
+            T.FireCallback(ModCallbacks.MC_POST_BRIMSTONE_SNEEZE, nil, fam)
+            assert(sneezeTarget:HasEntityFlags(EntityFlag.FLAG_BRIMSTONE_MARKED),
+                "MC_POST_BRIMSTONE_SNEEZE must resolve owner player from non-player Entity source")
+        end
+    end,
 }

@@ -49,6 +49,7 @@ local gameStarted = false
 local inShockwave = false
 local lastDecayingCount = {}
 local lastShockwaveFrame = {}
+local lastIframesFrame = {}
 local preCollisionVulnerable = {}
 local enemyDamageAccum = {}
 local lastEnemyDropFrame = {}
@@ -124,13 +125,7 @@ local function getSlotKey(player)
 end
 
 local function makeEntityRef(entity)
-    if type(_G.EntityRef) == "function" and entity ~= nil then
-        local ok, ref = pcall(_G.EntityRef, entity)
-        if ok and ref ~= nil then
-            return ref
-        end
-    end
-    return { Entity = entity }
+    return getUtils().MakeEntityRef(entity)
 end
 
 local function getTotalRedHalfHearts(player)
@@ -199,6 +194,20 @@ local function snapshotHostileEnemies()
     return foes
 end
 
+local function grantExtendedIframes(player)
+    if player == nil or type(player.SetMinDamageCooldown) ~= "function" then
+        return false
+    end
+    local now = getFrameCount()
+    local slotKey = getSlotKey(player)
+    if now < (lastIframesFrame[slotKey] or -999) + SHOCKWAVE_COOLDOWN then
+        return false
+    end
+    lastIframesFrame[slotKey] = now
+    pcall(player.SetMinDamageCooldown, player, EXTENDED_IFRAMES)
+    return true
+end
+
 local function triggerHeartbreakShockwave(player, excludeEnemyKey)
     if inShockwave or player == nil then
         return false
@@ -209,10 +218,6 @@ local function triggerHeartbreakShockwave(player, excludeEnemyKey)
         return false
     end
     lastShockwaveFrame[slotKey] = now
-
-    if type(player.SetMinDamageCooldown) == "function" then
-        pcall(player.SetMinDamageCooldown, player, EXTENDED_IFRAMES)
-    end
 
     local utils = getUtils()
     local decaying = ArdoursEmbrace.GetDecayingHalfHearts(player)
@@ -380,6 +385,7 @@ end
 local function resetRoomState()
     inShockwave = false
     lastShockwaveFrame = {}
+    lastIframesFrame = {}
     preCollisionVulnerable = {}
     enemyDamageAccum = {}
     lastEnemyDropFrame = {}
@@ -464,6 +470,7 @@ local function onPostPlayerCollision(_, player, collider)
         wasVulnerable = not isPlayerAlreadyInvulnerable(player)
     end
     if wasVulnerable then
+        grantExtendedIframes(player)
         triggerHeartbreakShockwave(player, utils.GetEntityKey(collider))
     end
 end
@@ -510,7 +517,12 @@ local function onEntityTakeDmg(_, entity, amount, damageFlags, source, _countdow
 
     local mult = ArdoursEmbrace.GetHugDamageMult(getTotalRedHalfHearts(player))
     local scaled = amount * mult
+    -- Never mutate player i-frames inside MC_ENTITY_TAKE_DMG when MC_POST_PLAYER_COLLISION is active;
+    -- only grant fallback i-frames on non-REPENTOGON builds lacking MC_POST_PLAYER_COLLISION.
     triggerHeartbreakShockwave(player, utils.GetEntityKey(entity))
+    if not hasCallback("MC_POST_PLAYER_COLLISION") and not isPlayerAlreadyInvulnerable(player) then
+        grantExtendedIframes(player)
+    end
 
     if not hasCallback("MC_POST_ENTITY_TAKE_DMG") then
         processBossHeartShake(entity, scaled, source, extraSource)

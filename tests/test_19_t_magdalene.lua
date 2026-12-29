@@ -226,4 +226,38 @@ return {
             "Active swinging knife melee must NOT receive hug damage multiplier, got HP " .. tostring(target.HitPoints))
         knife:Remove()
     end,
+
+    test_hug_entity_take_dmg_does_not_mutate_iframes_synchronously_and_uses_real_entity_ref = function()
+        local _Ardour, Registry = setupModule()
+        local def = Registry.GetByKey("t_magdalene")
+        local player = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE_B, {
+            hearts = 10,
+            maxHearts = 10,
+            damage = 5.0,
+            position = Vector(300, 260),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        local hugTarget = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(315, 260), 100)
+        local bystander = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(390, 260), 100)
+
+        -- Simulate real collision sequence: MC_PRE_PLAYER_COLLISION -> MC_ENTITY_TAKE_DMG -> MC_POST_PLAYER_COLLISION
+        T.FireCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, 0, player, hugTarget, false)
+        assert(player:GetDamageCooldown() == 0)
+
+        hugTarget:TakeDamage(10.0, DamageFlag.DAMAGE_SPAWN_TEMP_HEART, EntityRef(player), 0)
+        -- MC_ENTITY_TAKE_DMG must NOT synchronously set player i-frames before MC_POST_PLAYER_COLLISION runs!
+        assert(player:GetDamageCooldown() == 0,
+            "MC_ENTITY_TAKE_DMG must NOT mutate DamageCooldown before MC_POST_PLAYER_COLLISION resolves, got " .. tostring(player:GetDamageCooldown()))
+        assert(bystander._lastDamageSource ~= nil and bystander._lastDamageSource._isEntityRef == true,
+            "Shockwave TakeDamage must pass a real EntityRef constructed from callable-table EntityRef")
+        local hpAfterTakeDmg = bystander.HitPoints
+
+        -- Now MC_POST_PLAYER_COLLISION completes: grants 45f i-frames without double-blasting bystander!
+        T.FireCallback(ModCallbacks.MC_POST_PLAYER_COLLISION, 0, player, hugTarget, false)
+        assert(player:GetDamageCooldown() >= 45,
+            "MC_POST_PLAYER_COLLISION must still grant >=45f i-frames even when shockwave already fired in MC_ENTITY_TAKE_DMG")
+        assert(approxEqual(bystander.HitPoints, hpAfterTakeDmg, 1e-4),
+            "MC_POST_PLAYER_COLLISION must NOT double-blast bystander on the same hug collision")
+    end,
 }

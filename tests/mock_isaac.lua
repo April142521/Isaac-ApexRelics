@@ -425,6 +425,61 @@ local function makeRngClass()
     })
 end
 
+local function makeEntityRefClass()
+    return setmetatable({}, {
+        __call = function(_, entity)
+            return { Entity = entity, _isEntityRef = true }
+        end,
+    })
+end
+
+local function makeBitSet128Class()
+    local BitSetMT = {}
+    BitSetMT.__index = BitSetMT
+
+    local function toParts(v)
+        if type(v) == "table" and v._isBitSet128 then
+            return v.l or 0, v.h or 0
+        elseif type(v) == "number" then
+            return v, 0
+        end
+        return 0, 0
+    end
+
+    local function newBitSet(l, h)
+        return setmetatable({ l = l or 0, h = h or 0, _isBitSet128 = true }, BitSetMT)
+    end
+
+    function BitSetMT.__bor(a, b)
+        local al, ah = toParts(a)
+        local bl, bh = toParts(b)
+        return newBitSet(al | bl, ah | bh)
+    end
+
+    function BitSetMT.__band(a, b)
+        local al, ah = toParts(a)
+        local bl, bh = toParts(b)
+        return newBitSet(al & bl, ah & bh)
+    end
+
+    function BitSetMT.__bnot(a)
+        local al, ah = toParts(a)
+        return newBitSet(~al, ~ah)
+    end
+
+    function BitSetMT.__eq(a, b)
+        local al, ah = toParts(a)
+        local bl, bh = toParts(b)
+        return al == bl and ah == bh
+    end
+
+    return setmetatable({}, {
+        __call = function(_, l, h)
+            return newBitSet(l, h)
+        end,
+    })
+end
+
 local function installEnums(profile)
     local callbacks = {
         MC_NPC_UPDATE = 0,
@@ -539,6 +594,7 @@ local function installEnums(profile)
 
     if profile == "repentance_plus" then
         -- REPENTOGON v1.1.0+ / Repentance+ callbacks
+        callbacks.MC_POST_BRIMSTONE_SNEEZE = 1037
         callbacks.MC_TRY_ADD_TO_BAG_OF_CRAFTING = 1101
         callbacks.MC_POST_ADD_TO_BAG_OF_CRAFTING = 1102
         callbacks.MC_POST_PLAYER_GET_MULTI_SHOT_PARAMS = 1103
@@ -1412,11 +1468,15 @@ function MockIsaac.Reset(profile)
     local ColorCtor = makeColorClass()
     local SpriteCtor = makeSpriteClass(VectorCtor, ColorCtor)
     local RngCtor = makeRngClass()
+    local EntityRefCtor = makeEntityRefClass()
+    local BitSet128Ctor = makeBitSet128Class()
 
     _G.Vector = VectorCtor
     _G.Color = ColorCtor
     _G.Sprite = SpriteCtor
     _G.RNG = RngCtor
+    _G.EntityRef = EntityRefCtor
+    _G.BitSet128 = BitSet128Ctor
     _G.REPENTOGON = true
 
     installEnums(profile)
@@ -2057,7 +2117,13 @@ function MockIsaac.Reset(profile)
     function EntityTearMT:GetData() return self._data end
     function EntityTearMT:ToTear() return self end
     function EntityTearMT:Exists() return not self._removed end
-    function EntityTearMT:HasTearFlags(flag) return (self.TearFlags & flag) == flag end
+    function EntityTearMT:HasTearFlags(flag)
+        if type(self.TearFlags) == "table" and self.TearFlags._isBitSet128 then
+            local fl = (type(flag) == "table" and flag._isBitSet128) and flag or _G.BitSet128(flag or 0, 0)
+            return (self.TearFlags & fl) == fl
+        end
+        return (self.TearFlags & flag) == flag
+    end
     function EntityTearMT:AddTearFlags(flag) self.TearFlags = self.TearFlags | flag end
     function EntityTearMT:ClearTearFlags(flag) self.TearFlags = self.TearFlags & (~flag) end
     function EntityTearMT:Remove()

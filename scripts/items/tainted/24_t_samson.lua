@@ -196,13 +196,7 @@ local function isJawboneVariant(variant)
 end
 
 local function makeEntityRef(entity)
-    if type(_G.EntityRef) == "function" and entity ~= nil then
-        local ok, ref = pcall(_G.EntityRef, entity)
-        if ok and ref ~= nil then
-            return ref
-        end
-    end
-    return { Entity = entity }
+    return getUtils().MakeEntityRef(entity)
 end
 
 local function isFakeDamage(flags)
@@ -686,9 +680,10 @@ local function onPostPeffectUpdate(_, player)
         local rawR = pState and pState.relicData and pState.relicData[BerserkersJawbone.Key]
         if type(rawR) == "table" then
             local sig = string.format("%.3f:%.3f", rawR.permDamage or 0, rawR.permTps or 0)
-            if lastSyncedSig[slotKey] ~= sig then
+            local prevSig = lastSyncedSig[slotKey]
+            if prevSig ~= sig then
                 lastSyncedSig[slotKey] = sig
-                if (rawR.permDamage or 0) > 0 or (rawR.permTps or 0) > 0 then
+                if prevSig ~= nil or (rawR.permDamage or 0) > 0 or (rawR.permTps or 0) > 0 then
                     refreshPermCache(player)
                 end
             end

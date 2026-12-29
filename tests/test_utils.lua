@@ -531,4 +531,23 @@ return {
         assert(p.GetMaxCharge == nil and type(p.GetActiveMaxCharge) == "function",
             "Mock must expose real REPENTOGON GetActiveMaxCharge, not fictional GetMaxCharge")
     end,
+
+    test_make_entity_ref_supports_luabridge_callable_table = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        -- Real Isaac LuaBridge exposes EntityRef as a callable table (NOT type == "function")!
+        assert(type(_G.EntityRef) == "table", "Mock EntityRef must be a LuaBridge-faithful callable table")
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local ref = Utils.MakeEntityRef(player)
+        assert(ref ~= nil and ref.Entity == player and ref._isEntityRef == true,
+            "Utils.MakeEntityRef must invoke LuaBridge callable-table EntityRef(entity)")
+
+        -- Safe fallback when EntityRef global is absent
+        local savedCtor = _G.EntityRef
+        _G.EntityRef = nil
+        local fallbackRef = Utils.MakeEntityRef(player)
+        _G.EntityRef = savedCtor
+        assert(fallbackRef ~= nil and fallbackRef.Entity == player)
+    end,
 }

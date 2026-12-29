@@ -48,6 +48,7 @@ local inElementalReaction = false
 local reactionCount = 0
 local elementNodes = {}
 local naturalGridPoops = {}
+local retiredEpKeys = {}
 local ignoredReactionEntities = {}
 local lastReactionFrame = {}
 local surgeStates = {}
@@ -161,13 +162,7 @@ local function cloneVec(pos)
 end
 
 local function makeEntityRef(entity)
-    if type(_G.EntityRef) == "function" and entity ~= nil then
-        local ok, ref = pcall(_G.EntityRef, entity)
-        if ok and ref ~= nil then
-            return ref
-        end
-    end
-    return { Entity = entity }
+    return getUtils().MakeEntityRef(entity)
 end
 
 local function isReactionVfx(entity)
@@ -437,6 +432,7 @@ local function registerElementNode(nodeKey, rawElement, pos, now, player, isNatu
     local node = {
         key = nodeKey,
         element = element,
+        rawElement = rawElement,
         pos = cloneVec(pos),
         createdFrame = now,
         expireFrame = now + NODE_LIFETIME,
@@ -447,13 +443,57 @@ local function registerElementNode(nodeKey, rawElement, pos, now, player, isNatu
     return node
 end
 
+local function adoptLandedEntityPoopNode(gpKey, rawElement, pos, liveEpKeys)
+    if gpKey == nil or rawElement == nil or pos == nil then
+        return nil
+    end
+    local bestKey = nil
+    local bestNode = nil
+    local bestVanished = false
+    local bestDist = math.huge
+    for key, node in pairs(elementNodes) do
+        if node ~= nil and not node.isNatural and key:sub(1, 3) == "ep:"
+            and node.rawElement == rawElement and node.pos ~= nil then
+            local dist = node.pos:Distance(pos)
+            if dist <= 56.0 then
+                local vanished = not (liveEpKeys ~= nil and liveEpKeys[key] == true)
+                if bestKey == nil
+                    or (vanished and not bestVanished)
+                    or (vanished == bestVanished and dist < bestDist) then
+                    bestKey = key
+                    bestNode = node
+                    bestVanished = vanished
+                    bestDist = dist
+                end
+            end
+        end
+    end
+    if bestKey == nil or bestNode == nil then
+        return nil
+    end
+    elementNodes[bestKey] = nil
+    retiredEpKeys[bestKey] = true
+    local adopted = {
+        key = gpKey,
+        element = bestNode.element,
+        rawElement = bestNode.rawElement,
+        pos = cloneVec(pos),
+        createdFrame = bestNode.createdFrame,
+        expireFrame = bestNode.expireFrame,
+        reacted = bestNode.reacted == true,
+        isNatural = false,
+    }
+    elementNodes[gpKey] = adopted
+    return adopted
+end
+
 local function hasSameFrameEntityNodeNear(pos, radius, now)
     if pos == nil then
         return false
     end
     for key, node in pairs(elementNodes) do
         if node ~= nil and node.createdFrame == now and not node.isNatural
-            and (key:sub(1, 3) == "ep:" or key:sub(1, 3) == "ef:")
+            and (key:sub(1, 3) == "ep:" or key:sub(1, 3) == "ef:" or key:sub(1, 3) == "gp:")
             and node.pos ~= nil and node.pos:Distance(pos) <= radius then
             return true
         end
@@ -484,6 +524,7 @@ local function scanRoomElements(player, now)
     local utils = getUtils()
 
     -- 1. Thrown / spawned Entity Poops (EntityType.ENTITY_POOP = 245)
+    local liveEpKeys = {}
     local poopType = (EntityType ~= nil and EntityType.ENTITY_POOP) or 245
     if Isaac ~= nil and type(Isaac.FindByType) == "function" then
         local ePoops = Isaac.FindByType(poopType) or {}
@@ -492,8 +533,10 @@ local function scanRoomElements(player, now)
             if ent ~= nil and (type(ent.Exists) ~= "function" or ent:Exists())
                 and not isReactionVfx(ent) and ent.Position ~= nil then
                 local elem = ElementalCesspool.ClassifyEntityPoopVariant(ent.Variant)
-                if elem ~= nil then
-                    registerElementNode("ep:" .. utils.GetEntityKey(ent), elem, ent.Position, now, player)
+                local epKey = "ep:" .. utils.GetEntityKey(ent)
+                if elem ~= nil and not retiredEpKeys[epKey] then
+                    liveEpKeys[epKey] = true
+                    registerElementNode(epKey, elem, ent.Position, now, player, false)
                 end
             end
         end
@@ -530,7 +573,15 @@ local function scanRoomElements(player, now)
                     local elem = ElementalCesspool.ClassifyGridPoopVariant(variant)
                     local pos = grid.Position or (type(room.GetGridPosition) == "function" and room:GetGridPosition(idx))
                     if elem ~= nil and pos ~= nil then
-                        registerElementNode("gp:" .. tostring(idx) .. ":" .. tostring(seed), elem, pos, now, player, naturalGridPoops[idx] == true)
+                        local gpKey = "gp:" .. tostring(idx) .. ":" .. tostring(seed)
+                        local isNat = naturalGridPoops[idx] == true
+                        if elementNodes[gpKey] ~= nil then
+                            elementNodes[gpKey].pos = cloneVec(pos)
+                        elseif not isNat and adoptLandedEntityPoopNode(gpKey, elem, pos, liveEpKeys) ~= nil then
+                            -- Handled by adopting the landing thrown ENTITY_POOP node without self-reacting.
+                        else
+                            registerElementNode(gpKey, elem, pos, now, player, isNat)
+                        end
                     end
                 end
             end
@@ -608,6 +659,7 @@ local function resetRoomState()
     inElementalReaction = false
     elementNodes = {}
     naturalGridPoops = {}
+    retiredEpKeys = {}
     ignoredReactionEntities = {}
     lastReactionFrame = {}
 end
@@ -676,7 +728,9 @@ function ElementalCesspool.ClassifyPoopSpell(spellType)
     end
     if spellType == PoopSpellType.SPELL_BURNING or spellType == PoopSpellType.SPELL_BOMB then
         return "fire"
-    elseif spellType == PoopSpellType.SPELL_STINKY or spellType == PoopSpellType.SPELL_FART then
+    elseif spellType == PoopSpellType.SPELL_STINKY
+        or spellType == PoopSpellType.SPELL_FART
+        or spellType == PoopSpellType.SPELL_BLACK then
         return "poison"
     elseif spellType == PoopSpellType.SPELL_HOLY then
         return "holy"
@@ -684,8 +738,7 @@ function ElementalCesspool.ClassifyPoopSpell(spellType)
         return "creep"
     elseif spellType == PoopSpellType.SPELL_POOP
         or spellType == PoopSpellType.SPELL_CORNY
-        or spellType == PoopSpellType.SPELL_STONE
-        or spellType == PoopSpellType.SPELL_BLACK then
+        or spellType == PoopSpellType.SPELL_STONE then
         return "earth"
     end
     return nil
@@ -705,6 +758,9 @@ local function onPostGameStarted()
     prevPoopMana = {}
     fallbackRelicData = {}
     resetRoomState()
+    -- Real Isaac fires MC_POST_NEW_ROOM before MC_POST_GAME_STARTED on start/Continue;
+    -- re-snapshot starting/continued room natural grid poops immediately after resetting state.
+    snapshotNaturalGridPoops()
 end
 
 local function onPreGameExit()

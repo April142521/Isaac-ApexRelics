@@ -251,4 +251,25 @@ return {
         assert(SaveManager.GetRelicData(player, "t_eve").pendingRoyalGuards == 2,
             "Surviving clots updated on Continue frame 1 must NOT consume pendingRoyalGuards quota")
     end,
+
+    test_coop_continue_keeps_p2_quota_guarded_until_p2_restores = function()
+        local Brood, Registry, SaveManager = setupModule()
+        local def = Registry.GetByKey("t_eve")
+        local p1 = T.CreatePlayer(PlayerType.PLAYER_EVE_B, { controllerIndex = 0, hearts = 6, maxHearts = 6 })
+        local p2 = T.CreatePlayer(PlayerType.PLAYER_EVE_B, { controllerIndex = 1, hearts = 6, maxHearts = 6 })
+        p1:AddCollectible(def.itemId, 0, true)
+        p2:AddCollectible(def.itemId, 0, true)
+
+        SaveManager.GetRelicData(p2, "t_eve").pendingRoyalGuards = 2
+        SaveManager.GetRelicData(p2, "t_eve").savedRoyalCount = 0
+
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+
+        -- P1 runs its first peffect tick BEFORE P2's surviving clot initializes on Continue
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p1)
+        local p2SurvivingClot = T.SpawnFamiliar(FamiliarVariant.BLOOD_BABY, 0, Vector(340, 280), p2, { maxHp = 15, hp = 15 })
+        assert(not Brood.IsRoyalGuard(p2SurvivingClot) and SaveManager.GetRelicData(p2, "t_eve").pendingRoyalGuards == 2,
+            "P1 Continue tick must NOT unlock P2's pendingRoyalGuards before P2 restores")
+    end,
 }
