@@ -219,11 +219,13 @@ local function snapshotHostileEnemies()
 end
 
 local function findNearestEnemy(origin, foes)
+    local utils = getUtils()
     local best = nil
     local bestDist = math.huge
     for i = 1, #foes do
         local foe = foes[i]
-        if foe.Position ~= nil and origin ~= nil then
+        -- Re-verify liveness so later Core Stars never fire at an enemy killed by an earlier star's laser.
+        if foe ~= nil and utils.IsHostileEnemy(foe) and foe.Position ~= nil and origin ~= nil then
             local d = foe.Position:Distance(origin)
             if d < bestDist then
                 bestDist = d
@@ -292,10 +294,14 @@ local function consumeWispWard(wisp, now)
         utils.PlaySound(SoundEffect.SOUND_HOLY_MANTLE, 0.5, 1.25)
     end
     if Isaac ~= nil and type(Isaac.Spawn) == "function" and EffectVariant ~= nil and wisp.Position ~= nil then
-        local okEff, eff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, EffectVariant.POOF01 or 15, 0, wisp.Position, Vector(0, 0), wisp)
-        if okEff and eff ~= nil then
+        local okEff, rawEff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, EffectVariant.POOF01 or 15, 0, wisp.Position, Vector(0, 0), wisp)
+        if okEff and rawEff ~= nil then
+            local eff = (type(rawEff.ToEffect) == "function" and rawEff:ToEffect()) or rawEff
             eff.CollisionDamage = 0
-            eff.Scale = 0.65
+            eff.SpriteScale = Vector(0.65, 0.65)
+            pcall(function()
+                eff.Scale = 0.65
+            end)
         end
     end
 end
@@ -365,6 +371,17 @@ local function resetRuntimeState()
     lastStarLaserFrame = {}
     lastSyncedStarCount = {}
     inStarlightLaser = false
+end
+
+local function onPostAddCollectible(_, collectibleId, _charge, _firstTime, _slot, _varData, player)
+    if player == nil or isPuppetPlayer(player) then
+        return
+    end
+    local reg = RegistryRef
+    local def = (reg ~= nil and type(reg.GetByKey) == "function") and reg.GetByKey(SealOfSolomon.Key) or nil
+    if def ~= nil and def.itemId == collectibleId then
+        refreshAllHolderItemWisps(true)
+    end
 end
 
 local function onFamiliarInit(_, familiar)
@@ -591,6 +608,9 @@ local function onPostRender()
         return
     end
     local now = getFrameCount()
+    if type(spr.SetFrame) == "function" then
+        spr:SetFrame("Idle", now % 12)
+    end
     local numP = game:GetNumPlayers()
     for i = 0, numP - 1 do
         local p = game:GetPlayer(i)
@@ -646,6 +666,9 @@ local function unregisterCallbacks(mod)
         return
     end
     mod:RemoveCallback(ModCallbacks.MC_FAMILIAR_INIT, onFamiliarInit)
+    if hasCallback("MC_POST_ADD_COLLECTIBLE") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
+    end
     mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmgFamiliar)
     mod:RemoveCallback(ModCallbacks.MC_PRE_FAMILIAR_COLLISION, onPreFamiliarCollision)
     mod:RemoveCallback(ModCallbacks.MC_POST_ENTITY_KILL, onPostEntityKillFamiliar)
@@ -689,6 +712,9 @@ function SealOfSolomon.Init(mod, ctx)
     end
 
     modRef:AddCallback(ModCallbacks.MC_FAMILIAR_INIT, onFamiliarInit, getItemWispVariant())
+    if hasCallback("MC_POST_ADD_COLLECTIBLE") then
+        modRef:AddCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
+    end
     modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmgFamiliar, EntityType.ENTITY_FAMILIAR)
     modRef:AddCallback(ModCallbacks.MC_PRE_FAMILIAR_COLLISION, onPreFamiliarCollision, getItemWispVariant())
     modRef:AddCallback(ModCallbacks.MC_POST_ENTITY_KILL, onPostEntityKillFamiliar, EntityType.ENTITY_FAMILIAR)

@@ -123,14 +123,22 @@ return {
         local proj = T.SpawnProjectile(Vector(350, 280), Vector(-3, 0), esau)
 
         -- 1st collision on Stage 1: Chain Parry intercepts MC_PRE_PLAYER_COLLISION returning true,
-        -- rebounds Esau away, freezes/chains him 3s, clears shots, and does NOT mutate player i-frames synchronously
+        -- rebounds Esau away, binds him for 3s even with FLAG_NO_STATUS_EFFECTS, clears shots, and does NOT mutate player i-frames synchronously
         local res1 = T.TriggerPlayerCollision(p, esau, false)
         assert(res1 == true, "Chain Parry must return true from MC_PRE_PLAYER_COLLISION to prevent Lost transformation")
         assert(p._invulnFrames == 0, "Must NOT mutate player i-frames synchronously inside MC_PRE_PLAYER_COLLISION")
         assert(esau.Velocity.X > 5.0, "Chain Parry must rebound Dark Esau away from Jacob, got Vel=" .. tostring(esau.Velocity))
-        assert(esau:HasEntityFlags(EntityFlag.FLAG_FREEZE), "Chain Parry must bind/freeze Dark Esau for 3s")
         assert(not proj:Exists() and proj._dieCalls == 0, "Chain Parry must clear nearby enemy projectiles via Remove()")
-        assert(#Isaac.FindByType(EntityType.ENTITY_EFFECT, EffectVariant.ANIMA_CHAIN) >= 1, "Chain Parry must spawn visual ANIMA_CHAIN")
+        local chains = Isaac.FindByType(EntityType.ENTITY_EFFECT, EffectVariant.ANIMA_CHAIN)
+        assert(#chains >= 1 and chains[1].Target == esau, "Chain Parry must spawn ANIMA_CHAIN with Target = esau")
+
+        -- Even though Dark Esau has FLAG_NO_STATUS_EFFECTS (ignoring AddFreeze) and tries to charge back at Jacob,
+        -- onNpcUpdateDarkEsau actively pins his velocity after the initial rebound frames for the 3s bind!
+        T.AdvanceFrames(12)
+        esau.Velocity = Vector(-15, 0) -- Dark Esau AI tries to resume charging Jacob
+        T.FireCallback(ModCallbacks.MC_NPC_UPDATE, EntityType.ENTITY_DARK_ESAU, esau)
+        assert(esau.Velocity:Length() < 0.5,
+            "Chain Parry must actively hold Dark Esau pinned during 3s bind despite FLAG_NO_STATUS_EFFECTS, got speed=" .. tostring(esau.Velocity:Length()))
 
         -- During 90f grace window, NPC-side collision is also cleanly ignored (returns true)
         local npcColRes = T.TriggerNpcCollision(esau, p, false)
@@ -145,15 +153,16 @@ return {
         T.AdvanceFrames(100)
         p._invulnFrames = 0
         T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
         local resSameFloor = T.TriggerPlayerCollision(p, esau, false)
         assert(resSameFloor ~= true, "Chain Parry is strictly once per floor even across Save & Continue")
 
-        -- Next floor (Stage 2) refreshes Chain Parry
-        Game():GetLevel():SetStage(LevelStage.STAGE1_2, StageType.STAGETYPE_ORIGINAL)
+        -- Forget Me Now / real MC_POST_NEW_LEVEL on SAME stage resets Chain Parry when gameStarted == true!
         T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL)
-        local resNextFloor = T.TriggerNpcCollision(esau, p, false)
-        assert(resNextFloor == true, "Chain Parry must refresh on new floor and intercept MC_PRE_NPC_COLLISION too")
+        local resResetSameStage = T.TriggerNpcCollision(esau, p, false)
+        assert(resResetSameStage == true, "Real MC_POST_NEW_LEVEL (e.g. Forget Me Now / R Key) must refresh Chain Parry even if stage number matches")
 
         -- Already-Lost PLAYER_JACOB2_B must not trigger Chain Parry
         Game():GetLevel():SetStage(LevelStage.STAGE2_1, StageType.STAGETYPE_ORIGINAL)
@@ -161,6 +170,19 @@ return {
         p:ChangePlayerType(PlayerType.PLAYER_JACOB2_B)
         local resLostForm = T.TriggerPlayerCollision(p, esau, false)
         assert(resLostForm ~= true, "PLAYER_JACOB2_B (already Lost form) must not trigger Chain Parry")
+    end,
+
+    test_unreleased_dark_esau_does_not_get_2x_damage_before_anima_release = function()
+        local _, _, Registry = setup()
+        local def = Registry.GetByKey("t_jacob")
+        local p = T.CreatePlayer(PlayerType.PLAYER_JACOB_B)
+        p:AddCollectible(def.itemId, 0, true)
+
+        local esau = T.SpawnDarkEsau(Vector(300, 280), { velocity = Vector(10, 0) })
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(330, 280), 100)
+        foe:TakeDamage(20, 0, EntityRef(esau), 0)
+        assert(approxEqual(foe._lastDamageAmount, 20.0, 1e-2),
+            "Unreleased Dark Esau must deal vanilla 1.0x damage until released from Anima Sola, got " .. tostring(foe._lastDamageAmount))
     end,
 
     test_render_and_reinit_cleanup = function()

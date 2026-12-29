@@ -183,8 +183,15 @@ return {
         assert(foe1.HitPoints < 200, "Piercing throw hit must damage first enemy")
         assert(body.Velocity.Y < -10.0, "Frenzy throw must auto-ricochet toward nearest other enemy (foe2), got Vel=" .. tostring(body.Velocity))
 
+        -- Real Isaac clears FLAG_THROWN on hitting foe1 while body is still flying fast (Velocity.Y = -18) toward foe2!
+        -- Ticking PEFFECT_UPDATE mid-ricochet MUST NOT prematurely detonate at foe1!
+        body:ClearEntityFlags(EntityFlag.FLAG_THROWN)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, body)
+        assert(foe2.HitPoints == 200, "Ricocheting body at speed 18 must NOT prematurely detonate before reaching foe2")
+
         -- Second hit on foe2 detonates shockwave and does NOT ricochet a second time toward foe3
-        T.AdvanceFrames(4)
+        T.AdvanceFrames(3)
         body.Position = Vector(300, 160)
         T.TriggerPlayerCollision(body, foe2, false)
         assert(foe2.HitPoints < 200, "Ricocheted slam must damage second enemy")
@@ -193,5 +200,21 @@ return {
         -- Frenzy expires after 90 frames
         T.AdvanceFrames(95)
         assert(Ossuary.IsThrowFrenzyActive(soul) == false, "Throw Frenzy must expire after 3s (90 frames)")
+    end,
+
+    test_coop_soul_does_not_get_frenzy_from_other_players_skeleton = function()
+        local _, _, Registry, _, _, Ossuary = setup()
+        local def = Registry.GetByKey("t_forgotten")
+        local soul1, body1 = createTForgottenPair({ controllerIndex = 0, pos = Vector(140, 280) })
+        local _soul2, body2 = createTForgottenPair({ controllerIndex = 1, pos = Vector(240, 280) })
+        body1:AddCollectible(def.itemId, 0, true)
+
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, soul1)
+        -- Suppose soul1 holds P2's body2 instead of its own twin body1
+        soul1:SetHeldEntity(body2)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, soul1)
+        assert(Ossuary.IsThrowFrenzyActive(soul1) == false,
+            "Co-op catch check must match own twin via GetPtrHash, not arbitrary PLAYER_THEFORGOTTEN_B")
     end,
 }

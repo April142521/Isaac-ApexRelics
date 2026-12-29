@@ -407,6 +407,8 @@ local function onPostPlayerCollision(_, player, collider)
         end
         if best ~= nil then
             st.ricocheted = true
+            -- Reset flight frame so ricochet flies cleanly even if engine clears FLAG_THROWN on impact #1.
+            st.launchFrame = getFrameCount()
             local dir = (best.Position - origin):Normalized()
             if dir:LengthSquared() > 0 then
                 player.Velocity = dir * RICOCHET_SPEED
@@ -462,9 +464,11 @@ local function onPostPeffectUpdate(_, player)
 
     -- Catch detection on T. Soul -> activates 3s (90f) Throw Frenzy
     if isSoulTwin(player) then
+        local utils = getUtils()
         local body = (type(player.GetOtherTwin) == "function") and player:GetOtherTwin() or nil
         local held = (type(player.GetHeldEntity) == "function") and player:GetHeldEntity() or nil
-        local isHeldNow = (held ~= nil and (held == body or isForgottenBody(held)))
+        -- Strictly compare held entity against OWN twin body via GetPtrHash (LuaBridge & co-op safe).
+        local isHeldNow = (held ~= nil and body ~= nil and utils.GetPtrHash(held) == utils.GetPtrHash(body))
         if not isHeldNow and body ~= nil and EntityFlag ~= nil and EntityFlag.FLAG_HELD ~= nil and type(body.HasEntityFlags) == "function" then
             local okF, f = pcall(body.HasEntityFlags, body, EntityFlag.FLAG_HELD)
             isHeldNow = okF and f == true
@@ -473,7 +477,7 @@ local function onPostPeffectUpdate(_, player)
         if prevHeld == false and isHeldNow == true then
             frenzyUntilBySlot[sk] = now + FRENZY_DURATION_FRAMES
             if SoundEffect ~= nil and SoundEffect.SOUND_BONE_SNAP ~= nil then
-                getUtils().PlaySound(SoundEffect.SOUND_BONE_SNAP, 0.7, 1.3)
+                utils.PlaySound(SoundEffect.SOUND_BONE_SNAP, 0.7, 1.3)
             end
         end
         wasHeldBySlot[sk] = isHeldNow
@@ -491,7 +495,8 @@ local function onPostPeffectUpdate(_, player)
                     local okT, t = pcall(player.HasEntityFlags, player, EntityFlag.FLAG_THROWN)
                     stillThrown = okT and t == true
                 end
-                if speed < LANDING_SPEED_THRESHOLD or not stillThrown then
+                -- After Frenzy ricochet, engine clears FLAG_THROWN on hit #1; rely on velocity/collision/grid instead.
+                if speed < LANDING_SPEED_THRESHOLD or (not st.ricocheted and not stillThrown) then
                     detonateMeteorShockwave(sk, st, player.Position)
                 end
             end

@@ -326,6 +326,20 @@ function Utils.ResolveOwnerPlayer(entity)
                 return player
             end
         end
+        if type(cur.ToFamiliar) == "function" then
+            local okCast, fam = pcall(cur.ToFamiliar, cur)
+            if okCast and fam ~= nil then
+                local okFP, fp = pcall(function()
+                    return fam.Player
+                end)
+                if okFP and fp ~= nil then
+                    local resolved = walk(fp, depth + 1)
+                    if resolved ~= nil then
+                        return resolved
+                    end
+                end
+            end
+        end
         local okFamPlayer, famPlayer = pcall(function()
             return cur.Player
         end)

@@ -191,44 +191,86 @@ return {
         local totalHalf = p:GetHearts() + p:GetSoulHearts() + p:GetBoneHearts() * 2
         assert(totalHalf >= 6, "Expected HP lock >= preTotal(8) - 2 = 6 half-hearts, got " .. tostring(totalHalf))
 
-        -- Case B: Reroll container loss attempts to kill a player who survived the hit (preTotal=2, hit=1)
+        -- Case B: Reroll container loss drops HP to 0 synchronously inside TakeDamage when hit was non-lethal (preTotal=2, hit=1)
+        -- Real engine must restore HP synchronously during reroll WITHOUT relying on MC_PRE_TRIGGER_PLAYER_DEATH (which deletes saves!).
         T.AdvanceFrames(100)
         p._invulnFrames = 0
         p:AddMaxHearts(-p:GetMaxHearts())
         p:AddSoulHearts(-p:GetSoulHearts() + 2) -- 2 half-hearts (1 full soul heart)
         p:AddCollectible(103, 0, true, ItemPoolType.POOL_TREASURE)
 
-        local deathBlocked = nil
-        local mod2 = RegisterMod("SimTEdenRerollDeath", 1)
+        local mod2 = RegisterMod("SimTEdenRerollZero", 1)
         mod2:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, CallbackPriority.LATE, function(_, ent)
             if ent == p then
                 p:RemoveCollectible(103)
-                p:AddSoulHearts(-2) -- reroll wiped HP to 0 after surviving 1-half-heart hit
-                deathBlocked = T.FireCallback(ModCallbacks.MC_PRE_TRIGGER_PLAYER_DEATH, nil, p)
+                p:AddSoulHearts(-2) -- reroll strips last heart synchronously
             end
         end, EntityType.ENTITY_PLAYER)
 
         p:TakeDamage(1, 0, EntityRef(foe), 0)
-        assert(deathBlocked == false, "Expected HP protection lock to cancel reroll-induced death when hit itself was non-lethal")
-        local savedHalf = p:GetHearts() + p:GetSoulHearts() + p:GetBoneHearts() * 2
-        assert(savedHalf >= 2, "Expected minimum floor of 1 full heart (2 half-hearts), got " .. tostring(savedHalf))
+        local savedHalf = p:GetHearts() + p:GetSoulHearts() + p:GetBoneHearts()
+        assert(savedHalf >= 2, "Expected synchronous HP protection floor >= 2 half-hearts immediately after TakeDamage, got " .. tostring(savedHalf))
 
-        -- Case C: Genuine lethal hit (preTotal=1 half-heart, takes 1 damage) must NOT resurrect
+        -- Case C: Empty Bone Heart (red=0, soul=0, bone=1) taking 1 damage is genuinely lethal -> MUST NOT resurrect (DEVLOG #4)
         T.AdvanceFrames(100)
         p._invulnFrames = 0
-        p:AddSoulHearts(-p:GetSoulHearts() + 1)
+        p:AddMaxHearts(-p:GetMaxHearts())
+        p:AddSoulHearts(-p:GetSoulHearts())
+        p:AddBoneHearts(1) -- 1 empty bone heart -> 1 hit is lethal!
         p:AddCollectible(104, 0, true, ItemPoolType.POOL_TREASURE)
-        local genuineDeath = nil
-        local mod3 = RegisterMod("SimTEdenLethal", 1)
+        local mod3 = RegisterMod("SimTEdenLethalBone", 1)
         mod3:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, CallbackPriority.LATE, function(_, ent)
             if ent == p then
                 p:RemoveCollectible(104)
-                p:AddSoulHearts(-1)
-                genuineDeath = T.FireCallback(ModCallbacks.MC_PRE_TRIGGER_PLAYER_DEATH, nil, p)
+                p:AddBoneHearts(-1)
             end
         end, EntityType.ENTITY_PLAYER)
         p:TakeDamage(1, 0, EntityRef(foe), 0)
-        assert(genuineDeath ~= false, "Must NEVER resurrect a genuinely lethal hit (preTotal <= hitDamage)")
+        assert(p:GetSoulHearts() == 0 and p:GetHearts() == 0,
+            "Empty Bone Heart taking lethal 1-hit damage must NOT be granted Soul Hearts")
+    end,
+
+    test_exhausted_weight_zero_locked_pool_window_close_and_active_breakfast = function()
+        local _, Compat, Registry = setup()
+        registerTestItems()
+        T.RegisterCollectibleConfig(120, { Name = "ActiveQ1", Quality = 1, Type = ItemType.ITEM_ACTIVE })
+        T.RegisterCollectibleConfig(121, { Name = "ActiveQ3", Quality = 3, Type = ItemType.ITEM_ACTIVE })
+
+        local def = Registry.GetByKey("t_eden")
+        local p = T.CreatePlayer(PlayerType.PLAYER_EDEN_B, { hearts = 6, maxHearts = 6 })
+        p:AddCollectible(def.itemId, 0, true)
+        p:AddCollectible(120, 0, true, ItemPoolType.POOL_TREASURE)
+
+        -- Original pool ONLY has weight=0 (already removed) and isUnlocked=false entries -> must fall back to high-tier pool!
+        T.SetPoolItems(ItemPoolType.POOL_TREASURE, {
+            { itemID = 104, weight = 0.0, isUnlocked = true },
+            { itemID = 105, weight = 1.0, isUnlocked = false },
+        })
+        T.SetPoolItems(ItemPoolType.POOL_ANGEL, {
+            { itemID = 106, weight = 1.0, isUnlocked = true }, -- passive Q4
+            { itemID = 121, weight = 1.0, isUnlocked = true }, -- active Q3
+        })
+
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(260, 280), 20)
+        local upgradedActive = nil
+        local mod = RegisterMod("SimTEdenWeightActive", 1)
+        mod:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, CallbackPriority.LATE, function(_, ent)
+            if ent == p then
+                p:RemoveCollectible(120) -- removed ACTIVE item
+                -- Engine falls back to Breakfast (passive!) for exhausted pool
+                upgradedActive = Game():GetItemPool():GetCollectible(ItemPoolType.POOL_TREASURE, true, 905, CollectibleType.COLLECTIBLE_BREAKFAST)
+            end
+        end, EntityType.ENTITY_PLAYER)
+
+        p:TakeDamage(1, 0, EntityRef(foe), 0)
+        assert(upgradedActive == 121,
+            "Active rerolling into Breakfast from weight=0/locked pool must upgrade to unlocked ActiveQ3(121), got " .. tostring(upgradedActive))
+
+        -- After TakeDamage completes, reroll window MUST be closed so unrelated post-hit pedestals on the SAME frame are NOT hijacked!
+        T.SetPoolItems(ItemPoolType.POOL_BOSS, { { itemID = 101, weight = 1.0, isUnlocked = true }, { itemID = 105, weight = 1.0, isUnlocked = true } })
+        local postHitPedestal = Game():GetItemPool():GetCollectible(ItemPoolType.POOL_BOSS, true, 906, 101)
+        assert(postHitPedestal == 101,
+            "Unrelated post-hit GetCollectible on same frame must NOT be hijacked after reroll completes, got " .. tostring(postHitPedestal))
     end,
 
     test_warm_continue_and_reinit_cleanup = function()

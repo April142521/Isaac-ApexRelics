@@ -259,8 +259,15 @@ local function pickHighTierShopItem(player, seed)
                 if okList and type(list) == "table" then
                     for j = 1, #list do
                         local entry = list[j]
-                        local id = (type(entry) == "table") and (entry.itemID or entry.ItemID) or entry
-                        if type(id) == "number" and not seen[id] and isEligibleHighTierShopItem(player, id) then
+                        local availableInPool = true
+                        local id = entry
+                        if type(entry) == "table" then
+                            id = entry.itemID or entry.ItemID
+                            if (type(entry.weight) == "number" and entry.weight <= 0) or entry.isUnlocked == false then
+                                availableInPool = false
+                            end
+                        end
+                        if availableInPool and type(id) == "number" and not seen[id] and isEligibleHighTierShopItem(player, id) then
                             seen[id] = true
                             candidates[#candidates + 1] = id
                         end
@@ -455,7 +462,8 @@ local function onPostNewRoom()
     collectedTimedCoins = {}
     lastVolleyFrame = {}
 
-    if isGreedMode() then
+    -- Guard against Continue startup order (MC_POST_NEW_ROOM fires BEFORE SaveManager loads on MC_POST_GAME_STARTED).
+    if not gameStarted or isGreedMode() then
         return
     end
     local game = getGame()
@@ -476,6 +484,33 @@ local function onPostNewRoom()
     spawnExtraShopPedestal(holder)
 end
 
+local function clearVisitedShopsForAllHolders()
+    local game = getGame()
+    if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
+        return
+    end
+    local count = game:GetNumPlayers()
+    for i = 0, count - 1 do
+        local p = game:GetPlayer(i)
+        if hasBlackCard(p) then
+            local rData = getOrInitRelicData(p)
+            rData.visitedShops = {}
+        end
+    end
+end
+
+local function onPostNewLevel()
+    if not gameStarted then
+        return
+    end
+    clearVisitedShopsForAllHolders()
+end
+
+local function onUseRKey()
+    clearVisitedShopsForAllHolders()
+    return nil
+end
+
 local function onPostPickupInit(_, pickup)
     tryUpgradeTimedCoin(pickup)
 end
@@ -492,6 +527,12 @@ local function onPrePickupCollision(_, pickup, collider)
         return nil
     end
     if isFinite(pickup.Price) and pickup.Price ~= 0 then
+        return nil
+    end
+    if isFinite(pickup.Wait) and pickup.Wait > 0 then
+        return nil
+    end
+    if type(pickup.IsDead) == "function" and pickup:IsDead() then
         return nil
     end
     if collider == nil or type(collider.ToPlayer) ~= "function" then
@@ -584,14 +625,27 @@ local function onPostFireTear(_, tear)
     end
     lastVolleyFrame[sk] = now
 
-    local baseVel = tear.Velocity or Vector(10, 0)
-    if baseVel:LengthSquared() < 0.01 then
+    local rawVel = tear.Velocity or Vector(10, 0)
+    local speed = rawVel:Length()
+    if speed < 0.01 then
+        speed = 10.0
+    end
+    -- Anchor flanking tears symmetrically around aim direction so 4-shot fan stays balanced.
+    local aimDir = (type(owner.GetAimDirection) == "function" and owner:GetAimDirection()) or nil
+    local baseVel
+    if aimDir ~= nil and aimDir:LengthSquared() > 0.01 then
+        baseVel = aimDir:Normalized() * speed
+    elseif rawVel:LengthSquared() > 0.01 then
+        baseVel = rawVel
+    else
         baseVel = Vector(10, 0)
     end
     local spawnPos = tear.Position or owner.Position or Vector(320, 280)
     local dmg = isFinite(tear.CollisionDamage) and tear.CollisionDamage or (owner.Damage or 3.5)
     local scale = isFinite(tear.Scale) and tear.Scale or 1.0
     local coinVar = (TearVariant ~= nil and TearVariant.COIN) or 20
+    local inheritedFlags = tear.TearFlags
+    local inheritedAccel = tear.FallingAcceleration
 
     inGoldenBarrage = true
     local angles = { -BARRAGE_FLANK_ANGLE, BARRAGE_FLANK_ANGLE }
@@ -604,6 +658,12 @@ local function onPostFireTear(_, tear)
                 if type(ed) == "table" then
                     ed.ApexGoldenBarrageExtra = true
                 end
+            end
+            if inheritedFlags ~= nil then
+                utils.AddTearFlag(extra, inheritedFlags)
+            end
+            if isFinite(inheritedAccel) then
+                extra.FallingAcceleration = inheritedAccel
             end
             styleGoldenTear(extra, false)
         end
@@ -655,6 +715,10 @@ local function unregisterCallbacks(mod)
         mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_SHOP_PURCHASE, onShopPurchase)
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
+    mod:RemoveCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
+    if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_R_KEY ~= nil then
+        mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseRKey)
+    end
     mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit)
     mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, onPostPickupUpdate)
     mod:RemoveCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision)
@@ -689,6 +753,10 @@ function SovereignBlackCard.Init(mod, ctx)
         modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_SHOP_PURCHASE, onShopPurchase)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
+    modRef:AddCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
+    if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_R_KEY ~= nil then
+        modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseRKey, CollectibleType.COLLECTIBLE_R_KEY)
+    end
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit, PickupVariant.PICKUP_COIN)
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_UPDATE, onPostPickupUpdate, PickupVariant.PICKUP_COIN)
     modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, onPrePickupCollision, PickupVariant.PICKUP_COIN)

@@ -56,6 +56,7 @@ local lastProcFrameByLocust = {}
 local lastLocustHitByEnemy = {}
 local countedKills = {}
 local sessionWorkersReconciled = {}
+local spawningWorkerLocust = false
 local inLocustMutation = false
 local fallbackRelicData = {}
 
@@ -164,6 +165,11 @@ local function getOrInitRelicData(player)
     if type(data.workerSeeds) ~= "table" then
         data.workerSeeds = {}
     end
+    if not isFinite(data.permSubZeroCount) or data.permSubZeroCount < 0 then
+        data.permSubZeroCount = 0
+    else
+        data.permSubZeroCount = math.floor(data.permSubZeroCount)
+    end
     return data
 end
 
@@ -270,8 +276,12 @@ end
 
 local function resolveAbyssCaster()
     local now = getFrameCount()
-    if activeAbyssPlayer ~= nil and (now - activeAbyssFrame) <= 2 and hasPlague(activeAbyssPlayer) then
-        return activeAbyssPlayer
+    if activeAbyssPlayer ~= nil and (now - activeAbyssFrame) <= 2 then
+        -- Strict co-op attribution: if a known non-holder cast Abyss this frame, NEVER hijack for another player!
+        if hasPlague(activeAbyssPlayer) then
+            return activeAbyssPlayer
+        end
+        return nil
     end
     local game = getGame()
     if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
@@ -452,6 +462,7 @@ local function triggerCalamityMutation(owner, locust, target, mutation)
     elseif mutation == "laser" then
         local origin = locust.Position or owner.Position or pos
         local diff = pos - origin
+        local dist = origin:Distance(pos)
         local angle = (diff:LengthSquared() > 1) and math.deg(math.atan(diff.Y, diff.X)) or 0
         if EntityLaser ~= nil and type(EntityLaser.ShootAngle) == "function" then
             local beamVar = (LaserVariant ~= nil and LaserVariant.THIN_RED) or 2
@@ -459,11 +470,14 @@ local function triggerCalamityMutation(owner, locust, target, mutation)
             if okBeam and beam ~= nil then
                 beam.DisableFollowParent = true
                 beam.CollisionDamage = 0
+                if type(beam.SetMaxDistance) == "function" then
+                    pcall(beam.SetMaxDistance, beam, math.max(16, dist))
+                end
                 if TearFlags ~= nil and TearFlags.TEAR_HOMING ~= nil and type(beam.AddTearFlags) == "function" then
                     pcall(beam.AddTearFlags, beam, TearFlags.TEAR_HOMING)
                 end
                 if Color ~= nil then
-                    beam.Color = Color(0.9, 0.3, 1.0, 1.0, 0.2, 0.0, 0.25)
+                    beam.Color = Color(0.9, 0.35, 1.0, 1.0, 0.2, 0.0, 0.25)
                 end
                 if type(beam.RecalculateSamplesNextUpdate) == "function" then
                     pcall(beam.RecalculateSamplesNextUpdate, beam)
@@ -475,18 +489,39 @@ local function triggerCalamityMutation(owner, locust, target, mutation)
     inLocustMutation = false
 end
 
-local function spawnWorkerLocust(owner, pos)
-    if owner == nil or Isaac == nil or type(Isaac.Spawn) ~= "function" then
+local function createAbyssLocust(owner, subType, pos)
+    if owner == nil then
         return nil
     end
     local spawnPos = pos or owner.Position or Vector(320, 280)
-    local ok, ent = pcall(Isaac.Spawn, EntityType.ENTITY_FAMILIAR, getLocustVariant(), 0, spawnPos, Vector(0, 0), owner)
-    if not ok or ent == nil then
+    if type(owner.AddLocust) == "function" then
+        local okAdd, loc = pcall(owner.AddLocust, owner, subType or 0, spawnPos)
+        if okAdd and loc ~= nil then
+            return (type(loc.ToFamiliar) == "function" and loc:ToFamiliar()) or loc
+        end
+    end
+    if Isaac ~= nil and type(Isaac.Spawn) == "function" then
+        local okSpawn, ent = pcall(Isaac.Spawn, EntityType.ENTITY_FAMILIAR, getLocustVariant(), subType or 0, spawnPos, Vector(0, 0), owner)
+        if okSpawn and ent ~= nil then
+            local fam = (type(ent.ToFamiliar) == "function" and ent:ToFamiliar()) or ent
+            fam.Player = owner
+            fam.SpawnerEntity = owner
+            return fam
+        end
+    end
+    return nil
+end
+
+local function spawnWorkerLocust(owner, pos)
+    if owner == nil then
         return nil
     end
-    local fam = (type(ent.ToFamiliar) == "function" and ent:ToFamiliar()) or ent
-    fam.Player = owner
-    fam.SpawnerEntity = owner
+    spawningWorkerLocust = true
+    local fam = createAbyssLocust(owner, 0, pos)
+    spawningWorkerLocust = false
+    if fam == nil then
+        return nil
+    end
     if Vector ~= nil then
         fam.SpriteScale = Vector(0.85, 0.85)
     end
@@ -501,29 +536,102 @@ local function spawnWorkerLocust(owner, pos)
     return fam
 end
 
-local function countLiveWorkers(owner)
+local function countPermanentSubZeroLocusts(owner, rData)
     if owner == nil or Isaac == nil or type(Isaac.FindByType) ~= "function" then
         return 0
     end
-    local rData = getOrInitRelicData(owner)
     local list = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, getLocustVariant()) or {}
     local count = 0
     for i = 1, #list do
         local loc = list[i]
         if loc ~= nil and (type(loc.Exists) ~= "function" or loc:Exists()) then
-            if isSameEntity(getUtils().ResolveOwnerPlayer(loc), owner) then
+            if isSameEntity(getUtils().ResolveOwnerPlayer(loc), owner) and (loc.SubType or 0) == 0 then
                 local d = getEntityData(loc)
                 local seedKey = (loc.InitSeed ~= nil) and tostring(loc.InitSeed) or nil
-                if (d ~= nil and d.ApexWorkerLocust == true) or (seedKey ~= nil and rData.workerSeeds[seedKey] == true) then
-                    if d ~= nil then
-                        d.ApexWorkerLocust = true
-                    end
+                local isWorker = (d ~= nil and d.ApexWorkerLocust == true)
+                    or (seedKey ~= nil and rData.workerSeeds[seedKey] == true)
+                if not isWorker then
                     count = count + 1
                 end
             end
         end
     end
     return count
+end
+
+local function reconcileLiveWorkersAndPrune(owner)
+    if owner == nil or Isaac == nil or type(Isaac.FindByType) ~= "function" then
+        return 0
+    end
+    local rData = getOrInitRelicData(owner)
+    local desired = math.min(MAX_FLOOR_WORKERS, rData.floorWorkerCount or 0)
+    local list = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, getLocustVariant()) or {}
+    local taggedWorkers = 0
+    local adoptableSubZero = {}
+    local aliveSeeds = {}
+
+    for i = 1, #list do
+        local loc = list[i]
+        if loc ~= nil and (type(loc.Exists) ~= "function" or loc:Exists()) then
+            if isSameEntity(getUtils().ResolveOwnerPlayer(loc), owner) then
+                local seedKey = (loc.InitSeed ~= nil) and tostring(loc.InitSeed) or nil
+                if seedKey ~= nil then
+                    aliveSeeds[seedKey] = true
+                end
+                local d = getEntityData(loc)
+                local isTagged = (d ~= nil and d.ApexWorkerLocust == true)
+                    or (seedKey ~= nil and rData.workerSeeds[seedKey] == true)
+                if isTagged then
+                    if d ~= nil then
+                        d.ApexWorkerLocust = true
+                    end
+                    taggedWorkers = taggedWorkers + 1
+                elseif (loc.SubType or 0) == 0 and (d == nil or d.ApexLocustMutation == nil) then
+                    adoptableSubZero[#adoptableSubZero + 1] = loc
+                end
+            end
+        end
+    end
+
+    -- After Save & Continue, reconstructed familiars may have brand-new InitSeeds and empty GetData:
+    -- preserve permanent SubType == 0 locusts (e.g. T. Apollyon's starting locust) and adopt ONLY excess ones.
+    local newWorkerSeeds = {}
+    for i = 1, #list do
+        local loc = list[i]
+        if loc ~= nil and (type(loc.Exists) ~= "function" or loc:Exists()) then
+            local d = getEntityData(loc)
+            if d ~= nil and d.ApexWorkerLocust == true and loc.InitSeed ~= nil then
+                newWorkerSeeds[tostring(loc.InitSeed)] = true
+            end
+        end
+    end
+    local excessAdoptable = math.max(0, #adoptableSubZero - (rData.permSubZeroCount or 0))
+    local adoptStart = #adoptableSubZero - excessAdoptable + 1
+    local idx = adoptStart
+    while taggedWorkers < desired and idx <= #adoptableSubZero do
+        local loc = adoptableSubZero[idx]
+        idx = idx + 1
+        local d = getEntityData(loc)
+        if d ~= nil then
+            d.ApexWorkerLocust = true
+        end
+        if Vector ~= nil then
+            loc.SpriteScale = Vector(0.85, 0.85)
+        end
+        if loc.InitSeed ~= nil then
+            newWorkerSeeds[tostring(loc.InitSeed)] = true
+        end
+        taggedWorkers = taggedWorkers + 1
+    end
+    rData.workerSeeds = newWorkerSeeds
+
+    -- Prune dead locust seeds from rData.mutations to keep save payload bounded.
+    for sk in pairs(rData.mutations) do
+        if not aliveSeeds[sk] then
+            rData.mutations[sk] = nil
+        end
+    end
+    return taggedWorkers
 end
 
 local function purgeAllFloorWorkers()
@@ -572,9 +680,10 @@ local function resetRuntimeState()
 end
 
 local function onPreUseAbyss(_, _itemId, _rng, player)
-    if not hasPlague(player) then
+    if player == nil then
         return nil
     end
+    -- Record caster even for non-holders so co-op Abyss casts never hijack another player's Plague.
     activeAbyssPlayer = player
     activeAbyssSlotKey = getSlotKey(player)
     activeAbyssFrame = getFrameCount()
@@ -582,7 +691,7 @@ local function onPreUseAbyss(_, _itemId, _rng, player)
 end
 
 local function onUseAbyss(_, _itemId, _rng, player)
-    if not hasPlague(player) then
+    if player == nil then
         return nil
     end
     activeAbyssPlayer = player
@@ -626,18 +735,11 @@ local function onPrePickupVoidedAbyss(_, pickup)
 
     local spawnPos = pickup.Position or caster.Position or Vector(320, 280)
     for i = 1, extra do
-        if Isaac ~= nil and type(Isaac.Spawn) == "function" then
-            local offset = Vector((i % 2 == 0 and 12 or -12), (i * 8) - 8)
-            local ok, ent = pcall(Isaac.Spawn, EntityType.ENTITY_FAMILIAR, getLocustVariant(), pickup.SubType, spawnPos + offset, Vector(0, 0), caster)
-            if ok and ent ~= nil then
-                local fam = (type(ent.ToFamiliar) == "function" and ent:ToFamiliar()) or ent
-                fam.Player = caster
-                fam.SpawnerEntity = caster
-                if PlagueOfTheAbyss.GetLocustMutation(fam) == nil and #queue > 0 then
-                    local m = table.remove(queue, 1)
-                    PlagueOfTheAbyss.AssignLocustMutation(caster, fam, m)
-                end
-            end
+        local offset = Vector((i % 2 == 0 and 12 or -12), (i * 8) - 8)
+        local fam = createAbyssLocust(caster, pickup.SubType, spawnPos + offset)
+        if fam ~= nil and PlagueOfTheAbyss.GetLocustMutation(fam) == nil and #queue > 0 then
+            local m = table.remove(queue, 1)
+            PlagueOfTheAbyss.AssignLocustMutation(caster, fam, m)
         end
     end
     return nil
@@ -652,6 +754,12 @@ local function onFamiliarInit(_, familiar)
         return
     end
     local d = getEntityData(familiar)
+    if spawningWorkerLocust then
+        if d ~= nil then
+            d.ApexWorkerLocust = true
+        end
+        return
+    end
     if d ~= nil and d.ApexWorkerLocust == true then
         return
     end
@@ -741,6 +849,8 @@ local function onPostEntityKill(_, entity)
     while rData.locustKillCounter >= KILLS_PER_WORKER do
         rData.locustKillCounter = rData.locustKillCounter - KILLS_PER_WORKER
         if rData.floorWorkerCount < MAX_FLOOR_WORKERS then
+            -- Snapshot baseline permanent SubType == 0 locusts before hatching workers.
+            rData.permSubZeroCount = countPermanentSubZeroLocusts(attr.owner, rData)
             rData.floorWorkerCount = rData.floorWorkerCount + 1
             spawnWorkerLocust(attr.owner, npc.Position or attr.owner.Position)
             if SoundEffect ~= nil and SoundEffect.SOUND_SUMMON_POOF ~= nil then
@@ -761,7 +871,7 @@ local function onPostPeffectUpdate(_, player)
     sessionWorkersReconciled[sk] = true
     local rData = getOrInitRelicData(player)
     local desired = math.min(MAX_FLOOR_WORKERS, rData.floorWorkerCount or 0)
-    local live = countLiveWorkers(player)
+    local live = reconcileLiveWorkersAndPrune(player)
     for _ = live + 1, desired do
         spawnWorkerLocust(player, player.Position)
     end
@@ -776,6 +886,10 @@ local function onPostNewRoom()
 end
 
 local function onPostNewLevel()
+    -- Guard against Continue startup order (MC_POST_NEW_LEVEL fires BEFORE MC_POST_GAME_STARTED(true)).
+    if not gameStarted then
+        return
+    end
     purgeAllFloorWorkers()
     sessionWorkersReconciled = {}
 end
@@ -840,7 +954,12 @@ function PlagueOfTheAbyss.Init(mod, ctx)
         modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseAbyss, CollectibleType.COLLECTIBLE_ABYSS)
     end
     if hasCallback("MC_PRE_PICKUP_VOIDED_ABYSS") then
-        modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_VOIDED_ABYSS, onPrePickupVoidedAbyss, PickupVariant.PICKUP_COLLECTIBLE)
+        if type(modRef.AddPriorityCallback) == "function" then
+            local late = (CallbackPriority ~= nil and CallbackPriority.LATE) or 100
+            modRef:AddPriorityCallback(ModCallbacks.MC_PRE_PICKUP_VOIDED_ABYSS, late, onPrePickupVoidedAbyss, PickupVariant.PICKUP_COLLECTIBLE)
+        else
+            modRef:AddCallback(ModCallbacks.MC_PRE_PICKUP_VOIDED_ABYSS, onPrePickupVoidedAbyss, PickupVariant.PICKUP_COLLECTIBLE)
+        end
     end
     modRef:AddCallback(ModCallbacks.MC_FAMILIAR_INIT, onFamiliarInit, getLocustVariant())
     if hasCallback("MC_POST_ENTITY_TAKE_DMG") then

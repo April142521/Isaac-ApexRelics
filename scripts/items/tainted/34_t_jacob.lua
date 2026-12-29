@@ -52,6 +52,9 @@ local wasChainedByEsau = {}
 local esauEmpoweredUntil = {}
 local lastFlameFrameByEsau = {}
 local parryBindUntilByEsau = {}
+local parryReboundUntilByEsau = {}
+local parryReboundDirByEsau = {}
+local parryPinPosByEsau = {}
 local parryGraceUntilByPair = {}
 local pendingParryIframes = {}
 local chainedSpeedBySlot = {}
@@ -199,6 +202,16 @@ local function isDarkEsauAlive(ent)
     return true
 end
 
+local function isSameEntity(a, b)
+    if a == nil or b == nil then
+        return false
+    end
+    if a == b then
+        return true
+    end
+    return getUtils().GetPtrHash(a) == getUtils().GetPtrHash(b)
+end
+
 local function isDarkEsauChained(esau, now)
     if not isDarkEsauAlive(esau) then
         return false
@@ -212,7 +225,7 @@ local function isDarkEsauChained(esau, now)
         for i = 1, #chains do
             local ch = chains[i]
             if ch ~= nil and (type(ch.Exists) ~= "function" or ch:Exists()) then
-                if ch.Parent == esau or ch.Target == esau then
+                if isSameEntity(ch.Target, esau) or isSameEntity(ch.Parent, esau) then
                     return true
                 end
                 if ch.Position ~= nil and esau.Position ~= nil and ch.Position:Distance(esau.Position) <= ANIMA_CHAIN_ATTACH_RADIUS then
@@ -348,6 +361,8 @@ local function tryChainParry(player, esau)
     rData.parryUsedFloor = floorKey
     parryGraceUntilByPair[pairKey] = now + PARRY_DURATION_FRAMES
     parryBindUntilByEsau[eKey] = now + PARRY_DURATION_FRAMES
+    parryReboundUntilByEsau[eKey] = now + 8
+    parryPinPosByEsau[eKey] = nil
     pendingParryIframes[sk] = true
 
     local pPos = player.Position or Vector(320, 280)
@@ -358,21 +373,22 @@ local function tryChainParry(player, esau)
     else
         away = away:Normalized()
     end
+    parryReboundDirByEsau[eKey] = away
     esau.Velocity = away * PARRY_REBOUND_SPEED
-    if type(esau.AddFreeze) == "function" then
-        pcall(esau.AddFreeze, esau, utils.MakeEntityRef(player), PARRY_DURATION_FRAMES)
-    end
 
     if Isaac ~= nil and type(Isaac.Spawn) == "function" then
-        local okCh, ch = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, getAnimaChainVariant(), 0, ePos, Vector(0, 0), player)
-        if okCh and ch ~= nil then
-            ch.Parent = esau
+        local okCh, rawCh = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, getAnimaChainVariant(), 0, ePos, Vector(0, 0), player)
+        if okCh and rawCh ~= nil then
+            local ch = (type(rawCh.ToEffect) == "function" and rawCh:ToEffect()) or rawCh
+            ch.Target = esau
             ch.CollisionDamage = 0
-            if type(ch.SetTimeout) == "function" then
-                pcall(ch.SetTimeout, ch, PARRY_DURATION_FRAMES)
-            else
-                ch.Timeout = PARRY_DURATION_FRAMES
-            end
+            pcall(function()
+                if type(ch.SetTimeout) == "function" then
+                    ch:SetTimeout(PARRY_DURATION_FRAMES)
+                else
+                    ch.Timeout = PARRY_DURATION_FRAMES
+                end
+            end)
         end
     end
 
@@ -394,6 +410,9 @@ local function resetRoomState()
     esauEmpoweredUntil = {}
     lastFlameFrameByEsau = {}
     parryBindUntilByEsau = {}
+    parryReboundUntilByEsau = {}
+    parryReboundDirByEsau = {}
+    parryPinPosByEsau = {}
     parryGraceUntilByPair = {}
     roomShards = {}
     roomShardSpawnedCount = 0
@@ -440,6 +459,28 @@ local function onNpcUpdateDarkEsau(_, npc)
     local utils = getUtils()
     local now = getFrameCount()
     local eKey = utils.GetEntityKey(npc)
+
+    -- Actively enforce 3s Chain Parry rebound + hold despite Dark Esau's FLAG_NO_STATUS_EFFECTS immunity.
+    if type(parryBindUntilByEsau[eKey]) == "number" and now <= parryBindUntilByEsau[eKey] then
+        local rebUntil = parryReboundUntilByEsau[eKey] or 0
+        if now <= rebUntil then
+            local dir = parryReboundDirByEsau[eKey] or Vector(1, 0)
+            npc.Velocity = dir * 10.0
+        else
+            if parryPinPosByEsau[eKey] == nil and npc.Position ~= nil then
+                parryPinPosByEsau[eKey] = Vector(npc.Position.X, npc.Position.Y)
+            end
+            npc.Velocity = Vector(0, 0)
+            if parryPinPosByEsau[eKey] ~= nil then
+                npc.Position = Vector(parryPinPosByEsau[eKey].X, parryPinPosByEsau[eKey].Y)
+            end
+        end
+    elseif parryPinPosByEsau[eKey] ~= nil then
+        parryPinPosByEsau[eKey] = nil
+        parryReboundUntilByEsau[eKey] = nil
+        parryReboundDirByEsau[eKey] = nil
+    end
+
     local chainedNow = isDarkEsauChained(npc, now)
     if wasChainedByEsau[eKey] == true and not chainedNow then
         esauEmpoweredUntil[eKey] = now + EMPOWERED_DURATION
@@ -455,15 +496,18 @@ local function onNpcUpdateDarkEsau(_, npc)
                 lastFlameFrameByEsau[eKey] = now
                 if Isaac ~= nil and type(Isaac.Spawn) == "function" and npc.Position ~= nil then
                     local flameVar = (EffectVariant ~= nil and EffectVariant.RED_CANDLE_FLAME) or 52
-                    local okF, flame = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, flameVar, 0, npc.Position, Vector(0, 0), holder)
-                    if okF and flame ~= nil then
+                    local okF, rawFlame = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, flameVar, 0, npc.Position, Vector(0, 0), holder)
+                    if okF and rawFlame ~= nil then
+                        local flame = (type(rawFlame.ToEffect) == "function" and rawFlame:ToEffect()) or rawFlame
                         flame.SpawnerEntity = holder
                         flame.CollisionDamage = math.max(2.0, (isFinite(holder.Damage) and holder.Damage or 3.5) * HELLFIRE_DMG_MULT)
-                        if type(flame.SetTimeout) == "function" then
-                            pcall(flame.SetTimeout, flame, HELLFIRE_TIMEOUT)
-                        else
-                            flame.Timeout = HELLFIRE_TIMEOUT
-                        end
+                        pcall(function()
+                            if type(flame.SetTimeout) == "function" then
+                                flame:SetTimeout(HELLFIRE_TIMEOUT)
+                            else
+                                flame.Timeout = HELLFIRE_TIMEOUT
+                            end
+                        end)
                     end
                 end
             end
@@ -490,6 +534,12 @@ local function onEntityTakeDmg(_, entity, amount, _flags, source)
     end
 
     local now = getFrameCount()
+    local eKey = getUtils().GetEntityKey(source.Entity)
+    -- Gate 2.0x charge damage & Soul Shard drops to Dark Esau released from Anima Sola (Spec §5.2).
+    if type(esauEmpoweredUntil[eKey]) ~= "number" or now > esauEmpoweredUntil[eKey] then
+        return nil
+    end
+
     local boosted = (isFinite(amount) and amount or 0) * ESAU_CHARGE_DMG_MULT
     local isKill = isFinite(entity.HitPoints) and boosted >= entity.HitPoints
     if isKill or (now - lastShardDropFrame) >= SHARD_DROP_COOLDOWN then
@@ -621,6 +671,9 @@ local function onPostRender()
     if spr == nil then
         return
     end
+    if type(spr.SetFrame) == "function" then
+        spr:SetFrame("Idle", getFrameCount() % 12)
+    end
     for i = 1, #roomShards do
         local screenPos = utils.GetScreenRenderPos(room, roomShards[i].pos, nil)
         if screenPos ~= nil then
@@ -633,9 +686,32 @@ local function onPostNewRoom()
     resetRoomState()
 end
 
+local function clearParryUsedForAllHolders()
+    local game = getGame()
+    if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
+        return
+    end
+    local count = game:GetNumPlayers()
+    for i = 0, count - 1 do
+        local p = game:GetPlayer(i)
+        if hasChains(p) then
+            getOrInitRelicData(p).parryUsedFloor = ""
+        end
+    end
+end
+
 local function onPostNewLevel()
     resetRoomState()
     parryGraceUntilByPair = {}
+    -- Guard against Continue startup order (MC_POST_NEW_LEVEL fires BEFORE SaveManager loads on MC_POST_GAME_STARTED).
+    if gameStarted then
+        clearParryUsedForAllHolders()
+    end
+end
+
+local function onUseRKey()
+    clearParryUsedForAllHolders()
+    return nil
 end
 
 local function onPostGameStarted()
@@ -654,6 +730,9 @@ local function unregisterCallbacks(mod)
     end
     if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_ANIMA_SOLA ~= nil then
         mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseAnimaSola)
+    end
+    if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_R_KEY ~= nil then
+        mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseRKey)
     end
     mod:RemoveCallback(ModCallbacks.MC_NPC_UPDATE, onNpcUpdateDarkEsau)
     mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
@@ -690,6 +769,9 @@ function ChainsOfReckoning.Init(mod, ctx)
 
     if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_ANIMA_SOLA ~= nil then
         modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseAnimaSola, CollectibleType.COLLECTIBLE_ANIMA_SOLA)
+    end
+    if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_R_KEY ~= nil then
+        modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseRKey, CollectibleType.COLLECTIBLE_R_KEY)
     end
     modRef:AddCallback(ModCallbacks.MC_NPC_UPDATE, onNpcUpdateDarkEsau, getDarkEsauType())
     modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)

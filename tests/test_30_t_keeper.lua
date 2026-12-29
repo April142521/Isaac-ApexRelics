@@ -205,4 +205,68 @@ return {
         T.AdvanceFrames(155)
         assert(BlackCard.IsGoldenBarrageActive(p) == false, "Golden Barrage must expire after 5s (150 frames)")
     end,
+
+    test_continue_in_shop_no_duplicate_pedestal_weight_filter_wait_guard_and_aim_spread = function()
+        local _, _, Registry = setup()
+        T.RegisterCollectibleConfig(321, { Name = "RemovedShopQ4", Quality = 4, Type = ItemType.ITEM_PASSIVE })
+        T.RegisterCollectibleConfig(322, { Name = "LockedShopQ4", Quality = 4, Type = ItemType.ITEM_PASSIVE })
+        T.RegisterCollectibleConfig(323, { Name = "ValidShopQ3", Quality = 3, Type = ItemType.ITEM_PASSIVE })
+        -- Only 323 is actually available (weight > 0 and isUnlocked == true)
+        T.SetPoolItems(ItemPoolType.POOL_SHOP, {
+            { itemID = 321, weight = 0.0, isUnlocked = true },
+            { itemID = 322, weight = 1.0, isUnlocked = false },
+            { itemID = 323, weight = 1.0, isUnlocked = true },
+        })
+
+        local def = Registry.GetByKey("t_keeper")
+        local p = T.CreatePlayer(PlayerType.PLAYER_KEEPER_B, { damage = 5.0 })
+        p:AddCollectible(def.itemId, 0, true)
+
+        -- Enter shop -> spawns ValidShopQ3(323) once
+        Game():GetRoom():SetType(RoomType.ROOM_SHOP)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        local peds = Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE)
+        assert(#peds == 1 and peds[1].SubType == 323,
+            "Extra shop slot must skip weight=0/locked items and pick 323, got " .. tostring(peds[1] and peds[1].SubType))
+
+        -- Real Save & Continue inside the Shop fires: MC_PRE_GAME_EXIT -> MC_POST_NEW_ROOM -> MC_POST_GAME_STARTED(true)
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE) == 1,
+            "Save & Continue inside a Shop must NEVER spawn a duplicate extra Q3-Q4 pedestal!")
+
+        -- R Key clears visitedShops so a new Shop on the same floor/roomIdx spawns a fresh pedestal
+        p:UseActiveItem(CollectibleType.COLLECTIBLE_R_KEY, 0, ActiveSlot.SLOT_PRIMARY)
+        T.ClearRoomEntities()
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE) == 1,
+            "After R Key, entering Shop must spawn a fresh extra pedestal")
+
+        -- Timed coin with Wait > 0 (uncollectable bounce) must NOT increment streak
+        local bouncing = T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(300, 280), { timeout = 80, wait = 10 })
+        T.TriggerPickupCollision(bouncing, p, false)
+        assert(require("scripts.items.tainted.30_t_keeper").GetTimedCoinStreak(p) == 0,
+            "Bouncing timed coin (Wait > 0) must not count until collectable")
+
+        -- Symmetric aim-anchored 6-shot preserves TearFlags
+        for _ = 1, 5 do
+            local c = T.SpawnPickup(PickupVariant.PICKUP_COIN, CoinSubType.COIN_PENNY, Vector(300, 280), { timeout = 80, wait = 0 })
+            T.TriggerPickupCollision(c, p, false)
+        end
+        p:SetAimDirection(Vector(1, 0))
+        local angledTear = T.SpawnTear(p.Position, Vector(10, 4), p, { damage = 5.0, tearFlags = TearFlags.TEAR_HOMING })
+        T.FireCallback(ModCallbacks.MC_POST_FIRE_TEAR, nil, angledTear)
+        local extras = {}
+        for _, t in ipairs(Isaac.FindByType(EntityType.ENTITY_TEAR)) do
+            if t:GetData().ApexGoldenBarrageExtra == true then
+                extras[#extras + 1] = t
+            end
+        end
+        assert(#extras == 2)
+        assert(extras[1]:HasTearFlags(TearFlags.TEAR_HOMING) and extras[2]:HasTearFlags(TearFlags.TEAR_HOMING),
+            "Flanking golden barrage tears must copy fired tear's TearFlags")
+        assert(extras[1].Velocity.Y * extras[2].Velocity.Y < 0,
+            "Flanking golden barrage tears must fan symmetrically on opposite sides of aim direction")
+    end,
 }

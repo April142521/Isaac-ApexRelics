@@ -157,13 +157,36 @@ local function onEvaluateCache(_, player, cacheFlag)
         return
     end
 
+    local pt = getPlayerType(player)
+    local isTaintedSoul = (PlayerType ~= nil and pt == PlayerType.PLAYER_THESOUL_B)
+    local twinForSoul = nil
+    if isTaintedSoul then
+        if type(player.GetMainTwin) == "function" then
+            local okM, mainTwin = pcall(player.GetMainTwin, player)
+            if okM and mainTwin ~= nil and mainTwin ~= player then
+                twinForSoul = mainTwin
+            end
+        end
+        if twinForSoul == nil and type(player.GetOtherTwin) == "function" then
+            local okO, otherTwin = pcall(player.GetOtherTwin, player)
+            if okO and otherTwin ~= nil and otherTwin ~= player then
+                twinForSoul = otherTwin
+            end
+        end
+    end
+
     local all = reg.GetAll()
     for i = 1, #all do
         local def = all[i]
         local bs = def.baseStats
         if type(def.itemId) == "number" and def.itemId > 0 and type(bs) == "table" then
             local okHas, has = pcall(player.HasCollectible, player, def.itemId)
-            if okHas and has == true then
+            local owns = (okHas and has == true)
+            if not owns and isTaintedSoul and def.key == "t_forgotten" and cacheFlag == CacheFlag.CACHE_SPEED and twinForSoul ~= nil and type(twinForSoul.HasCollectible) == "function" then
+                local okTwinHas, twinHas = pcall(twinForSoul.HasCollectible, twinForSoul, def.itemId)
+                owns = (okTwinHas and twinHas == true)
+            end
+            if owns then
                 if cacheFlag == CacheFlag.CACHE_DAMAGE and isFinite(bs.damage) and bs.damage > 0 then
                     player.Damage = (isFinite(player.Damage) and player.Damage or 3.5) + bs.damage
                 elseif cacheFlag == CacheFlag.CACHE_FIREDELAY and isFinite(bs.tears) and bs.tears > 0 then

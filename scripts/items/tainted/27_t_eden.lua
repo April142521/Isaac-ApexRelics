@@ -122,10 +122,13 @@ local function getTotalHalfHearts(player)
     if player == nil then
         return 0
     end
+    -- Real Isaac (DEVLOG #4): GetHearts() already counts red hearts inside filled bone hearts;
+    -- empty bone hearts add 1 hit of survivability (not 2). Include eternal hearts too.
     local red = (type(player.GetHearts) == "function") and (player:GetHearts() or 0) or 0
     local soul = (type(player.GetSoulHearts) == "function") and (player:GetSoulHearts() or 0) or 0
     local bone = (type(player.GetBoneHearts) == "function") and (player:GetBoneHearts() or 0) or 0
-    return red + soul + bone * 2
+    local eternal = (type(player.GetEternalHearts) == "function") and (player:GetEternalHearts() or 0) or 0
+    return red + soul + bone + eternal
 end
 
 local function hasConfigTag(cfg, mask)
@@ -222,8 +225,16 @@ local function collectPoolCandidates(itemPool, poolType, player, minQuality, rol
     local seen = {}
     for i = 1, #list do
         local entry = list[i]
-        local id = (type(entry) == "table") and (entry.itemID or entry.ItemID) or entry
-        if type(id) == "number" and not seen[id] then
+        local availableInPool = true
+        local id = entry
+        if type(entry) == "table" then
+            id = entry.itemID or entry.ItemID
+            -- Real REPENTOGON GetCollectiblesFromPool includes exhausted (weight <= 0) and locked (isUnlocked == false) entries.
+            if (type(entry.weight) == "number" and entry.weight <= 0) or entry.isUnlocked == false then
+                availableInPool = false
+            end
+        end
+        if availableInPool and type(id) == "number" and not seen[id] then
             seen[id] = true
             local eligible, quality = isEligibleCandidate(player, id, rolledIds, expectedType)
             if eligible and quality >= minQuality then
@@ -285,11 +296,12 @@ local function getHighTierPools(excludePool)
     return pools
 end
 
-local function selectUpgradedItem(player, poolType, selectedId, targetQuality, prevQuality, seed, rolledIds)
+local function selectUpgradedItem(player, poolType, selectedId, targetQuality, prevQuality, seed, rolledIds, removedItemType)
     local game = getGame()
     local itemPool = (game and type(game.GetItemPool) == "function") and game:GetItemPool() or nil
-    local expectedType = nil
-    if Isaac ~= nil and type(Isaac.GetItemConfig) == "function" and type(selectedId) == "number" and selectedId > 0 then
+    -- Prefer the removed item's type so an Active item rolling into Breakfast (passive) stays Active!
+    local expectedType = removedItemType
+    if expectedType == nil and Isaac ~= nil and type(Isaac.GetItemConfig) == "function" and type(selectedId) == "number" and selectedId > 0 then
         local cfg = Isaac.GetItemConfig():GetCollectible(selectedId)
         if cfg and type(cfg.Type) == "number" then
             expectedType = cfg.Type
@@ -407,13 +419,24 @@ end
 
 local function findActiveRerollWindow(now)
     for _, win in pairs(activeHitWindows) do
-        if win ~= nil and win.rerollConfirmed == true and (now - win.frame) <= 1 then
+        if win ~= nil and win.rerollOpen == true and win.rerollConfirmed == true and (now - win.frame) <= 1 then
             if win.player ~= nil and (type(win.player.Exists) ~= "function" or win.player:Exists()) then
                 return win
             end
         end
     end
     return nil
+end
+
+local function isNonRerollSelfDamage(flags)
+    if DamageFlag == nil or type(flags) ~= "number" or flags == 0 then
+        return false
+    end
+    local mask = (DamageFlag.DAMAGE_IV_BAG or 0)
+        | (DamageFlag.DAMAGE_RED_HEARTS or 0)
+        | (DamageFlag.DAMAGE_NO_PENALTIES or 0)
+        | (DamageFlag.DAMAGE_CURSED_DOOR or 0)
+    return (flags & mask) ~= 0
 end
 
 local function resetRuntimeState()
@@ -435,6 +458,9 @@ local function onEntityTakeDmgPlayer(_, entity, amount, flags)
     if DamageFlag ~= nil and DamageFlag.DAMAGE_FAKE ~= nil and ((flags or 0) & DamageFlag.DAMAGE_FAKE) ~= 0 then
         return nil
     end
+    if isNonRerollSelfDamage(flags) then
+        return nil
+    end
     if type(player.IsInvincible) == "function" and player:IsInvincible() then
         return nil
     end
@@ -445,37 +471,15 @@ local function onEntityTakeDmgPlayer(_, entity, amount, flags)
     local now = getFrameCount()
     local sk = getSlotKey(player)
     local preTotal = getTotalHalfHearts(player)
-    local historyPools = {}
-    if type(player.GetHistory) == "function" then
-        local okH, hist = pcall(player.GetHistory, player)
-        if okH and hist ~= nil and type(hist.GetCollectiblesHistory) == "function" then
-            local okList, list = pcall(hist.GetCollectiblesHistory, hist)
-            if okList and type(list) == "table" then
-                for i = 1, #list do
-                    local entry = list[i]
-                    if entry ~= nil and type(entry.GetItemID) == "function" then
-                        local isTrink = (type(entry.IsTrinket) == "function") and entry:IsTrinket() == true
-                        if not isTrink then
-                            local id = entry:GetItemID()
-                            local pType = (type(entry.GetItemPoolType) == "function") and entry:GetItemPoolType() or nil
-                            if type(id) == "number" and type(pType) == "number" then
-                                historyPools[id] = pType
-                            end
-                        end
-                    end
-                end
-            end
-        end
-    end
 
     activeHitWindows[sk] = {
         frame = now,
         player = player,
         preTotalHalf = preTotal,
         hitDamageHalf = math.max(1, math.floor(amount + 0.5)),
-        historyPools = historyPools,
-        removedQualities = {},
+        removedQueue = {},
         removedCount = 0,
+        rerollOpen = true,
         rerollConfirmed = false,
         pulseFired = false,
         rolledIds = {},
@@ -494,23 +498,57 @@ local function onCollectibleRemoved(_, player, collectibleId, _arg3, isWisp)
     local sk = getSlotKey(player)
     local win = activeHitWindows[sk]
     local now = getFrameCount()
-    if win == nil or (now - win.frame) > 1 then
+    if win == nil or win.rerollOpen ~= true or (now - win.frame) > 1 then
         return
     end
 
     win.rerollConfirmed = true
     win.removedCount = win.removedCount + 1
     local removedQ = getCompat().GetItemQuality(collectibleId)
-    win.removedQualities[#win.removedQualities + 1] = removedQ
+    local removedType = nil
+    if Isaac ~= nil and type(Isaac.GetItemConfig) == "function" then
+        local cfg = Isaac.GetItemConfig():GetCollectible(collectibleId)
+        if cfg and type(cfg.Type) == "number" then
+            removedType = cfg.Type
+        end
+    end
+    win.removedQueue[#win.removedQueue + 1] = {
+        quality = removedQ,
+        itemType = removedType,
+    }
 
     if not win.pulseFired then
         win.pulseFired = true
         fireDataPulse(player)
     end
+    -- Synchronously guard HP during reroll removals so HP-up loss never hits 0 on a non-lethal hit.
+    enforceHpProtectionLock(player, win)
 end
 
-local function onPostGetCollectible(_, selectedCollectible, poolType, _decrease, seed)
-    if inGlitchPoolScan then
+local function onPostAddCollectible(_, _collectibleId, _charge, _firstTime, _slot, _varData, player)
+    if player == nil or not hasGlitchKernel(player) then
+        return
+    end
+    local sk = getSlotKey(player)
+    local win = activeHitWindows[sk]
+    if win ~= nil and win.rerollConfirmed == true and (getFrameCount() - win.frame) <= 1 then
+        enforceHpProtectionLock(player, win)
+    end
+end
+
+local function onPostPlayerAddHearts(_, player)
+    if player == nil or not hasGlitchKernel(player) then
+        return
+    end
+    local sk = getSlotKey(player)
+    local win = activeHitWindows[sk]
+    if win ~= nil and win.rerollConfirmed == true and (getFrameCount() - win.frame) <= 1 then
+        enforceHpProtectionLock(player, win)
+    end
+end
+
+local function onPostGetCollectible(_, selectedCollectible, poolType, decrease, seed)
+    if inGlitchPoolScan or decrease == false then
         return nil
     end
     local now = getFrameCount()
@@ -523,14 +561,17 @@ local function onPostGetCollectible(_, selectedCollectible, poolType, _decrease,
     end
 
     local prevQ = nil
-    if #win.removedQualities > 0 then
-        prevQ = table.remove(win.removedQualities, 1)
+    local removedItemType = nil
+    if #win.removedQueue > 0 then
+        local entry = table.remove(win.removedQueue, 1)
+        prevQ = entry.quality
+        removedItemType = entry.itemType
     else
         prevQ = getCompat().GetItemQuality(selectedCollectible)
     end
     local targetQ = math.min(4, math.max(0, math.floor(prevQ)) + 1)
 
-    local selectedOk, selectedQ = isEligibleCandidate(win.player, selectedCollectible, win.rolledIds, nil)
+    local selectedOk, selectedQ = isEligibleCandidate(win.player, selectedCollectible, win.rolledIds, removedItemType)
     if selectedOk and selectedQ >= targetQ then
         win.rolledIds[selectedCollectible] = true
         return nil
@@ -545,7 +586,8 @@ local function onPostGetCollectible(_, selectedCollectible, poolType, _decrease,
         targetQ,
         prevQ,
         (isFinite(seed) and seed or 1) + now + win.removedCount * 13,
-        win.rolledIds
+        win.rolledIds,
+        removedItemType
     )
     inGlitchPoolScan = false
 
@@ -571,32 +613,15 @@ local function onPostEntityTakeDmgPlayer(_, entity)
     end
     local sk = getSlotKey(player)
     local win = activeHitWindows[sk]
-    if win ~= nil and win.rerollConfirmed == true then
-        if type(player.IsDead) ~= "function" or not player:IsDead() then
-            enforceHpProtectionLock(player, win)
+    if win ~= nil then
+        -- Close the pool-hijack window immediately once TakeDamage finishes so post-hit pedestals are untouched.
+        win.rerollOpen = false
+        if win.rerollConfirmed == true then
+            if type(player.IsDead) ~= "function" or not player:IsDead() then
+                enforceHpProtectionLock(player, win)
+            end
         end
     end
-end
-
-local function onPreTriggerPlayerDeath(_, player)
-    if player == nil or not hasGlitchKernel(player) then
-        return nil
-    end
-    local sk = getSlotKey(player)
-    local win = activeHitWindows[sk]
-    local now = getFrameCount()
-    if win == nil or win.rerollConfirmed ~= true or (now - win.frame) > 1 then
-        return nil
-    end
-    -- Only block death caused by reroll HP-container drop when the hit itself was non-lethal.
-    if win.preTotalHalf <= win.hitDamageHalf then
-        return nil
-    end
-    enforceHpProtectionLock(player, win)
-    if getTotalHalfHearts(player) < MIN_PROTECTED_HALF_HEARTS and type(player.AddSoulHearts) == "function" then
-        pcall(player.AddSoulHearts, player, MIN_PROTECTED_HALF_HEARTS - getTotalHalfHearts(player))
-    end
-    return false
 end
 
 local function onPostPeffectUpdate(_, player)
@@ -647,11 +672,14 @@ local function unregisterCallbacks(mod)
     if hasCallback("MC_POST_TRIGGER_COLLECTIBLE_REMOVED") then
         mod:RemoveCallback(ModCallbacks.MC_POST_TRIGGER_COLLECTIBLE_REMOVED, onCollectibleRemoved)
     end
+    if hasCallback("MC_POST_ADD_COLLECTIBLE") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
+    end
+    if hasCallback("MC_POST_PLAYER_ADD_HEARTS") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_PLAYER_ADD_HEARTS, onPostPlayerAddHearts)
+    end
     if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
         mod:RemoveCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onPostEntityTakeDmgPlayer)
-    end
-    if hasCallback("MC_PRE_TRIGGER_PLAYER_DEATH") then
-        mod:RemoveCallback(ModCallbacks.MC_PRE_TRIGGER_PLAYER_DEATH, onPreTriggerPlayerDeath)
     end
 end
 
@@ -683,12 +711,15 @@ function GlitchKernel.Init(mod, ctx)
     if hasCallback("MC_POST_TRIGGER_COLLECTIBLE_REMOVED") then
         modRef:AddCallback(ModCallbacks.MC_POST_TRIGGER_COLLECTIBLE_REMOVED, onCollectibleRemoved)
     end
+    if hasCallback("MC_POST_ADD_COLLECTIBLE") then
+        modRef:AddCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
+    end
+    if hasCallback("MC_POST_PLAYER_ADD_HEARTS") then
+        modRef:AddCallback(ModCallbacks.MC_POST_PLAYER_ADD_HEARTS, onPostPlayerAddHearts)
+    end
     modRef:AddCallback(ModCallbacks.MC_POST_GET_COLLECTIBLE, onPostGetCollectible)
     if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
         modRef:AddCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onPostEntityTakeDmgPlayer, EntityType.ENTITY_PLAYER)
-    end
-    if hasCallback("MC_PRE_TRIGGER_PLAYER_DEATH") then
-        modRef:AddCallback(ModCallbacks.MC_PRE_TRIGGER_PLAYER_DEATH, onPreTriggerPlayerDeath)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)

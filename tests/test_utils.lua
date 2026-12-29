@@ -647,4 +647,24 @@ return {
         T.TriggerPlayerGridCollision(body, rock:GetGridIndex(), rock)
         assert(events.gridCol[1] == body and events.gridCol[3] == rock)
     end,
+
+    test_resolve_owner_player_casts_base_entity_via_to_familiar_when_spawner_nil = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local owner = T.CreatePlayer(PlayerType.PLAYER_BETHANY_B)
+        -- Real Isaac FindByType / MC_POST_ENTITY_REMOVE passes base Entity userdata:
+        -- no .Player field and SpawnerEntity == nil after room transition/Continue, only :ToFamiliar().Player exists!
+        local baseFamiliarEntity = {
+            Type = EntityType.ENTITY_FAMILIAR,
+            Variant = FamiliarVariant.ITEM_WISP,
+            SpawnerEntity = nil,
+            Parent = nil,
+            ToFamiliar = function()
+                return { Player = owner }
+            end,
+        }
+        assert(Utils.ResolveOwnerPlayer(baseFamiliarEntity) == owner,
+            "Utils.ResolveOwnerPlayer must call :ToFamiliar() to resolve .Player on base Entity userdata")
+    end,
 }

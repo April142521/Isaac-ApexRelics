@@ -174,4 +174,44 @@ return {
         })
         assert(Scourge.Key == "t_lilith")
     end,
+
+    test_real_engine_player_source_whip_idle_gello_ignored_and_pit_safe_pull = function()
+        local _, _, Registry, _, _, Scourge = setup()
+        local def = Registry.GetByKey("t_lilith")
+        local p = T.CreatePlayer(PlayerType.PLAYER_LILITH_B, { position = Vector(260, 280), damage = 10.0 })
+        p:AddCollectible(def.itemId, 0, true)
+
+        -- Idle Gello sitting at rest (Velocity = 0) touching an enemy must NOT trigger whip stacks or damage!
+        local gello = T.SpawnFamiliar(FamiliarVariant.UMBILICAL_BABY, 0, Vector(260, 280), p, { velocity = Vector(0, 0) })
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(330, 280), 300)
+        T.TriggerFamiliarCollision(gello, foe, false)
+        assert(Scourge.GetWhipRhythm(p) == 0, "Idle Gello collision must NOT stack Whip Rhythm")
+        assert(foe.HitPoints == 300, "Idle Gello collision must NOT deal synthetic whip damage")
+
+        -- Real Isaac Entity_Familiar::ai_umbilical_baby passes Source.Entity = EntityPlayer (and ExtraSource = Gello on Rep+)!
+        gello.Position = Vector(322, 280)
+        gello.Velocity = Vector(12, 0) -- actively whipping outward
+        T.TriggerFamiliarUpdate(gello)
+        T.AdvanceFrames(1)
+        foe:TakeDamage(10, 0, EntityRef(p), 0, EntityRef(gello))
+        assert(Scourge.GetWhipRhythm(p) == 1,
+            "Real-engine Gello whip (Source=player, ExtraSource=gello on Rep+ / active whip on 1.0.12e) must stack Whip Rhythm, got " .. tostring(Scourge.GetWhipRhythm(p)))
+        assert(approxEqual(foe._lastDamageAmount, 11.0, 1e-2),
+            "Real-engine Gello whip must scale damage via { Damage = ... } to 11.0, got " .. tostring(foe._lastDamageAmount))
+
+        -- Pit-safe pull: grounded enemy next to a pit between it and impact must NOT be pulled onto the pit tile!
+        local pitTilePos = Vector(360, 280)
+        T.SetGridEntity(pitTilePos, GridEntityType.GRID_PIT)
+        local grounded = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(382, 280), 300)
+        for _ = 2, 5 do
+            T.AdvanceFrames(12)
+            gello.Position = Vector(322, 280)
+            gello.Velocity = Vector(12, 0)
+            T.TriggerFamiliarUpdate(gello)
+            foe:TakeDamage(10, 0, EntityRef(p), 0, EntityRef(gello))
+        end
+        local colAtDest = Game():GetRoom():GetGridCollisionAtPos(grounded.Position)
+        assert(colAtDest == GridCollisionClass.COLLISION_NONE,
+            "Twin-Whip pull must NEVER shove a grounded enemy onto a pit/rock tile, got collision=" .. tostring(colAtDest))
+    end,
 }

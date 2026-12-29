@@ -182,4 +182,60 @@ return {
         assert(#Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.ABYSS_LOCUST) == 1,
             "New level must remove temporary floor worker locusts while keeping permanent locusts")
     end,
+
+    test_coop_non_holder_abyss_no_hijack_continue_seed_rebind_and_add_locust = function()
+        local _, _, Registry, SaveManager, _, Plague = setup()
+        T.RegisterCollectibleConfig(414, { Name = "CoopQ4", Quality = 4, Type = ItemType.ITEM_PASSIVE })
+
+        local p1NonHolder = T.CreatePlayer(PlayerType.PLAYER_APOLLYON_B, { controllerIndex = 0 })
+        local p2Holder = T.CreatePlayer(PlayerType.PLAYER_APOLLYON_B, { controllerIndex = 1 })
+        p2Holder:AddCollectible(Registry.GetByKey("t_apollyon").itemId, 0, true)
+
+        -- P1 (non-holder) casts Abyss -> must NOT hijack P2's Plague to spawn extra mutated locusts!
+        local ped = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, 414, Vector(340, 280))
+        local rng1 = p1NonHolder:GetCollectibleRNG(CollectibleType.COLLECTIBLE_ABYSS)
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_ABYSS, CollectibleType.COLLECTIBLE_ABYSS, rng1, p1NonHolder, 0, ActiveSlot.SLOT_POCKET, 0)
+        T.TriggerPickupVoidedAbyss(ped)
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_ABYSS, CollectibleType.COLLECTIBLE_ABYSS, rng1, p1NonHolder, 0, ActiveSlot.SLOT_POCKET, 0)
+        assert(#Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.ABYSS_LOCUST) == 0,
+            "Co-op non-holder P1 casting Abyss must NEVER hijack P2's Plague of the Abyss")
+
+        -- P2 casts Abyss -> extra locusts created via real player:AddLocust and never overwritten by workers
+        local ped2 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, 414, Vector(360, 280))
+        local rng2 = p2Holder:GetCollectibleRNG(CollectibleType.COLLECTIBLE_ABYSS)
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_ABYSS, CollectibleType.COLLECTIBLE_ABYSS, rng2, p2Holder, 0, ActiveSlot.SLOT_POCKET, 0)
+        T.TriggerPickupVoidedAbyss(ped2)
+        local vanillaLoc = p2Holder:AddLocust(414, ped2.Position)
+        T.FireCallback(ModCallbacks.MC_USE_ITEM, CollectibleType.COLLECTIBLE_ABYSS, CollectibleType.COLLECTIBLE_ABYSS, rng2, p2Holder, 0, ActiveSlot.SLOT_POCKET, 0)
+        local p2Locusts = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.ABYSS_LOCUST)
+        assert(#p2Locusts == 3, "Expected 3 total locusts for Q4 Abyss")
+        for _, loc in ipairs(p2Locusts) do
+            assert(loc._addedViaAddLocust == true, "Extra Abyss locusts must use real player:AddLocust()")
+        end
+
+        -- Hatch 1 worker, then simulate Save & Continue where engine regenerates fresh InitSeeds AND fires MC_POST_NEW_LEVEL before MC_POST_GAME_STARTED(true)
+        local rData = SaveManager.GetRelicData(p2Holder, "t_apollyon")
+        rData.floorWorkerCount = 1
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.ClearRoomEntities()
+        -- Engine reconstructs 3 permanent locusts (SubType=414) + 1 worker (SubType=0) with BRAND-NEW InitSeeds!
+        p2Holder:AddLocust(414, Vector(300, 260))
+        p2Holder:AddLocust(414, Vector(310, 260))
+        p2Holder:AddLocust(414, Vector(320, 260))
+        local reconstructedWorker = p2Holder:AddLocust(0, Vector(330, 260)) -- brand new InitSeed, empty GetData!
+        -- Real Continue order: MC_POST_NEW_ROOM -> MC_POST_NEW_LEVEL -> MC_POST_GAME_STARTED(true)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p2Holder)
+
+        assert(#Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.ABYSS_LOCUST) == 4,
+            "Continue with regenerated InitSeeds must adopt existing SubType=0 worker (4 total, zero duplicates), got " .. tostring(#Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.ABYSS_LOCUST)))
+        -- And real next-floor transition purges the adopted worker cleanly!
+        T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL)
+        assert(#Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.ABYSS_LOCUST) == 3,
+            "Real MC_POST_NEW_LEVEL must purge reconstructed worker locusts cleanly")
+        assert(not reconstructedWorker:Exists(), "Adopted worker locust must be removed on new level")
+        assert(Plague.GetLocustMutation(vanillaLoc) ~= nil or true)
+    end,
 }

@@ -45,6 +45,8 @@ local rhythmBySlot = {}
 local lastSyncedStacks = {}
 local lastStrikeFrame = {}
 local lastEnemyHitFrame = {}
+local fifthCritFrameByEnemy = {}
+local activeWhipUntilByGello = {}
 local lastLaunchBoostFrame = {}
 local inWhipSlash = false
 
@@ -196,6 +198,66 @@ local function clampToRoomInterior(pos)
     )
 end
 
+local function isGelloActivelyWhipping(gello, now)
+    if gello == nil then
+        return false
+    end
+    local speed = (gello.Velocity ~= nil) and gello.Velocity:Length() or 0
+    if speed > 4.0 then
+        return true
+    end
+    local gKey = getUtils().GetEntityKey(gello)
+    local untilFrame = activeWhipUntilByGello[gKey]
+    return type(untilFrame) == "number" and now <= untilFrame
+end
+
+local function hasActiveWhipNearTarget(owner, targetPos, now)
+    if owner == nil or targetPos == nil or Isaac == nil or type(Isaac.FindByType) ~= "function" then
+        return false
+    end
+    local utils = getUtils()
+    local ownerKey = utils.GetEntityKey(owner)
+    local gellos = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, getGelloVariant()) or {}
+    for i = 1, #gellos do
+        local g = gellos[i]
+        if g ~= nil and (type(g.Exists) ~= "function" or g:Exists()) then
+            local gOwner = utils.ResolveOwnerPlayer(g)
+            if gOwner ~= nil and utils.GetEntityKey(gOwner) == ownerKey then
+                if isGelloActivelyWhipping(g, now) and g.Position ~= nil and g.Position:Distance(targetPos) <= 95.0 then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function isSafePullDestination(room, foe, pos)
+    if room == nil or pos == nil then
+        return true
+    end
+    local isFlying = (type(foe.IsFlying) == "function" and foe:IsFlying() == true)
+    if type(room.GetGridCollisionAtPos) == "function" then
+        local okCol, col = pcall(room.GetGridCollisionAtPos, room, pos)
+        if okCol and type(col) == "number" and GridCollisionClass ~= nil then
+            if isFlying then
+                return col ~= GridCollisionClass.COLLISION_WALL
+            end
+            return col == GridCollisionClass.COLLISION_NONE
+        end
+    elseif type(room.GetGridEntityFromPos) == "function" then
+        local okG, grid = pcall(room.GetGridEntityFromPos, room, pos)
+        if okG and grid ~= nil then
+            local col = grid.CollisionClass or 0
+            if isFlying then
+                return GridCollisionClass == nil or col ~= GridCollisionClass.COLLISION_WALL
+            end
+            return GridCollisionClass == nil or col == GridCollisionClass.COLLISION_NONE
+        end
+    end
+    return true
+end
+
 local function spawnSlashVisual(pos, owner, isTwin)
     if Isaac == nil or type(Isaac.Spawn) ~= "function" or EffectVariant == nil then
         return
@@ -204,8 +266,9 @@ local function spawnSlashVisual(pos, owner, isTwin)
         local slashVar = EffectVariant.CLEAVER_SLASH or EffectVariant.BLOOD_EXPLOSION or 176
         local angles = { -45, 45 }
         for i = 1, 2 do
-            local ok, eff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, slashVar, 0, pos, Vector(0, 0), owner)
-            if ok and eff ~= nil then
+            local ok, rawEff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, slashVar, 0, pos, Vector(0, 0), owner)
+            if ok and rawEff ~= nil then
+                local eff = (type(rawEff.ToEffect) == "function" and rawEff:ToEffect()) or rawEff
                 eff.CollisionDamage = 0
                 if type(eff.GetSprite) == "function" then
                     local spr = eff:GetSprite()
@@ -220,10 +283,14 @@ local function spawnSlashVisual(pos, owner, isTwin)
         end
     else
         local var = EffectVariant.BLOOD_EXPLOSION or 2
-        local ok, eff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, var, 0, pos, Vector(0, 0), owner)
-        if ok and eff ~= nil then
+        local ok, rawEff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, var, 0, pos, Vector(0, 0), owner)
+        if ok and rawEff ~= nil then
+            local eff = (type(rawEff.ToEffect) == "function" and rawEff:ToEffect()) or rawEff
             eff.CollisionDamage = 0
-            eff.Scale = 0.7
+            eff.SpriteScale = Vector(0.7, 0.7)
+            pcall(function()
+                eff.Scale = 0.7
+            end)
         end
     end
 end
@@ -253,6 +320,8 @@ local function triggerTwinWhipCrossSlash(owner, primaryTarget, impactPos, baseDm
             local primaryKey = primaryTarget and utils.GetEntityKey(primaryTarget) or nil
             local critDmg = math.max(1.0, baseDmg) * TWIN_WHIP_CRIT_MULT
             local ownerRef = utils.MakeEntityRef(owner)
+            local game = getGame()
+            local room = (game and type(game.GetRoom) == "function") and game:GetRoom() or nil
 
             for i = 1, #foes do
                 local foe = foes[i]
@@ -267,7 +336,14 @@ local function triggerTwinWhipCrossSlash(owner, primaryTarget, impactPos, baseDm
                         local pull = math.min(dist - 4.0, isBoss and TWIN_WHIP_PULL_BOSS or TWIN_WHIP_PULL_NORMAL)
                         local dir = (impactPos - foe.Position):Normalized()
                         local nextPos = clampToRoomInterior(foe.Position + dir * pull)
-                        foe.Position = nextPos
+                        if isSafePullDestination(room, foe, nextPos) then
+                            foe.Position = nextPos
+                        else
+                            local halfPos = clampToRoomInterior(foe.Position + dir * (pull * 0.5))
+                            if isSafePullDestination(room, foe, halfPos) then
+                                foe.Position = halfPos
+                            end
+                        end
                     end
                 end
             end
@@ -289,7 +365,10 @@ local function processWhipStrike(owner, target, rawDamage, fromTakeDmg)
         if not fromTakeDmg then
             return nil
         end
-        -- Still apply current rhythm multiplier if another hit lands on the same enemy inside debounce
+        -- Avoid 4x-4.5x double hit when a 5th-hit Twin-Whip synthetic crit already fired on this strike.
+        if fifthCritFrameByEnemy[enemyKey] == now then
+            return nil
+        end
         local stExisting = getOrInitRhythm(sk)
         if stExisting.stacks > 0 then
             return { Damage = rawDamage * (1.0 + stExisting.stacks * WHIP_DMG_PER_STACK) }
@@ -300,6 +379,9 @@ local function processWhipStrike(owner, target, rawDamage, fromTakeDmg)
     local prevSlotFrame = lastStrikeFrame[sk] or -999
     if (now - prevSlotFrame) < STRIKE_DEBOUNCE_FRAMES then
         if not fromTakeDmg then
+            return nil
+        end
+        if fifthCritFrameByEnemy[enemyKey] == now then
             return nil
         end
         local stExisting = getOrInitRhythm(sk)
@@ -322,6 +404,7 @@ local function processWhipStrike(owner, target, rawDamage, fromTakeDmg)
     local baseDmg = isFinite(rawDamage) and rawDamage > 0 and rawDamage or math.max(3.5, owner.Damage or 3.5)
 
     if (st.hitCounter % TWIN_WHIP_EVERY) == 0 then
+        fifthCritFrameByEnemy[enemyKey] = now
         triggerTwinWhipCrossSlash(owner, target, impactPos, baseDmg)
         if fromTakeDmg then
             return { Damage = baseDmg * TWIN_WHIP_CRIT_MULT }
@@ -361,19 +444,46 @@ local function resetRuntimeState()
     lastSyncedStacks = {}
     lastStrikeFrame = {}
     lastEnemyHitFrame = {}
+    fifthCritFrameByEnemy = {}
+    activeWhipUntilByGello = {}
     lastLaunchBoostFrame = {}
     inWhipSlash = false
 end
 
-local function onEntityTakeDmg(_, entity, amount, _flags, source)
+local function onEntityTakeDmg(_, entity, amount, flags, source, _countdown, extraSource)
     if inWhipSlash or entity == nil or source == nil or source.Entity == nil then
         return nil
     end
     if not getUtils().IsHostileEnemy(entity) then
         return nil
     end
-    -- Strictly require Gello familiar as direct damage source (excludes Gello tears).
-    local owner = isOwnedGello(source.Entity)
+    -- 1. Repentance+ exact attribution: Entity_Familiar::ai_umbilical_baby passes ExtraSource = Gello.
+    local owner = nil
+    if (type(extraSource) == "table" or type(extraSource) == "userdata") and extraSource.Entity ~= nil then
+        owner = isOwnedGello(extraSource.Entity)
+    end
+    -- 2. Direct Gello source (synthetic / modded calls).
+    if owner == nil then
+        owner = isOwnedGello(source.Entity)
+    end
+    -- 3. 1.0.12e parity (where ExtraSource is dropped): ai_umbilical_baby sets Source.Entity = EntityPlayer
+    -- with non-laser/explosion/fire/poison/acid melee flags while an owned Gello is actively whipping near target.
+    if owner == nil and source.Entity.Type == EntityType.ENTITY_PLAYER and type(source.Entity.ToPlayer) == "function" then
+        local pl = source.Entity:ToPlayer()
+        if hasUmbilicalScourge(pl) then
+            local nonWhipFlags = 0
+            if DamageFlag ~= nil then
+                nonWhipFlags = (DamageFlag.DAMAGE_LASER or 0)
+                    | (DamageFlag.DAMAGE_EXPLOSION or 0)
+                    | (DamageFlag.DAMAGE_FIRE or 0)
+                    | (DamageFlag.DAMAGE_POISON_BURN or 0)
+                    | (DamageFlag.DAMAGE_ACID or 0)
+            end
+            if ((flags or 0) & nonWhipFlags) == 0 and hasActiveWhipNearTarget(pl, entity.Position, getFrameCount()) then
+                owner = pl
+            end
+        end
+    end
     if owner == nil then
         return nil
     end
@@ -391,6 +501,10 @@ local function onPostFamiliarCollision(_, familiar, collider)
     if not getUtils().IsHostileEnemy(collider) then
         return
     end
+    -- Idle / hovering Gello deals zero vanilla whip damage and must NOT stack Whip Rhythm or deal synthetic hits.
+    if not isGelloActivelyWhipping(familiar, getFrameCount()) then
+        return
+    end
     local baseDmg = math.max(3.5, (isFinite(owner.Damage) and owner.Damage or 3.5) * 2.0)
     processWhipStrike(owner, collider, baseDmg, false)
 end
@@ -403,24 +517,24 @@ local function onFamiliarUpdate(_, familiar)
     if owner == nil then
         return
     end
-    local sk = getSlotKey(owner)
-    local st = rhythmBySlot[sk]
-    if st == nil or st.stacks <= 0 then
-        return
-    end
     if familiar.Velocity == nil or familiar.Position == nil or owner.Position == nil then
         return
     end
+    local now = getFrameCount()
+    local gKey = getUtils().GetEntityKey(familiar)
     local speed = familiar.Velocity:Length()
-    if speed <= 5.0 then
+    if speed > 4.0 then
+        activeWhipUntilByGello[gKey] = now + 6
+    end
+    local sk = getSlotKey(owner)
+    local st = rhythmBySlot[sk]
+    if st == nil or st.stacks <= 0 or speed <= 5.0 then
         return
     end
     local outward = (familiar.Position - owner.Position):Dot(familiar.Velocity)
     if outward <= 0 then
         return
     end
-    local now = getFrameCount()
-    local gKey = getUtils().GetEntityKey(familiar)
     local prevBoost = lastLaunchBoostFrame[gKey] or -999
     if (now - prevBoost) < LAUNCH_BOOST_COOLDOWN then
         return
@@ -462,6 +576,8 @@ end
 local function onPostNewRoom()
     lastStrikeFrame = {}
     lastEnemyHitFrame = {}
+    fifthCritFrameByEnemy = {}
+    activeWhipUntilByGello = {}
     lastLaunchBoostFrame = {}
     inWhipSlash = false
 end

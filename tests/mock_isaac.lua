@@ -1459,6 +1459,7 @@ local function installEnums(profile)
     }
 
     _G.EntityFlag = {
+        FLAG_NO_STATUS_EFFECTS = 1,
         FLAG_FREEZE = 1 << 5,
         FLAG_POISON = 1 << 6,
         FLAG_SLOW = 1 << 7,
@@ -1819,6 +1820,12 @@ function MockIsaac.Reset(profile)
             hp = 4,
         })
     end
+    function EntityPlayerMT:AddLocust(collectibleId, pos)
+        local spawnPos = pos or self.Position or VectorCtor(320, 280)
+        local loc = MockIsaac.SpawnFamiliar(FamiliarVariant.ABYSS_LOCUST, collectibleId or 0, spawnPos, self)
+        loc._addedViaAddLocust = true
+        return loc
+    end
     function EntityPlayerMT:GetCollectibleCount()
         local total = 0
         for _, n in pairs(self._collectibles) do
@@ -2090,6 +2097,7 @@ function MockIsaac.Reset(profile)
     function EntityPickupMT:GetSprite() return self._sprite end
     function EntityPickupMT:ToPickup() return self end
     function EntityPickupMT:IsShopItem() return self.Price ~= nil and self.Price ~= 0 end
+    function EntityPickupMT:IsDead() return self._dead == true or self._removed == true end
     function EntityPickupMT:Exists() return not self._removed end
     function EntityPickupMT:Remove()
         self._removed = true
@@ -2220,12 +2228,17 @@ function MockIsaac.Reset(profile)
     function EntityNPCMT:Exists() return not self._removed end
     function EntityNPCMT:IsBoss() return self._isBoss == true end
     function EntityNPCMT:IsDead() return self._dead == true end
+    function EntityNPCMT:IsFlying() return self._isFlying == true end
     function EntityNPCMT:IsVulnerableEnemy() return not self._dead end
     function EntityNPCMT:IsActiveEnemy() return not self._dead end
     function EntityNPCMT:HasEntityFlags(flag) return ((self.EntityFlags or 0) & flag) == flag end
     function EntityNPCMT:AddEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) | flag end
     function EntityNPCMT:ClearEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) & (~flag) end
     local function setStatus(npc, key, flag, info)
+        -- Real Isaac ignores status effects when FLAG_NO_STATUS_EFFECTS is set (e.g. Dark Esau).
+        if npc:HasEntityFlags(EntityFlag.FLAG_NO_STATUS_EFFECTS) then
+            return
+        end
         npc:AddEntityFlags(flag)
         npc._statusEffects = npc._statusEffects or {}
         npc._statusEffects[key] = info
@@ -2488,6 +2501,13 @@ function MockIsaac.Reset(profile)
             end
             return state.gridEntities[self:GetGridIndex(pos)]
         end,
+        GetGridCollisionAtPos = function(self, pos)
+            local grid = self:GetGridEntityFromPos(pos)
+            if grid == nil then
+                return GridCollisionClass.COLLISION_NONE
+            end
+            return grid.CollisionClass or GridCollisionClass.COLLISION_NONE
+        end,
         SpawnGridEntity = function() return true end,
         DestroyGrid = function(_, idx, immediate)
             local grid = state.gridEntities[idx]
@@ -2574,7 +2594,28 @@ function MockIsaac.Reset(profile)
             elseif eType == EntityType.ENTITY_SLOT then
                 return MockIsaac.SpawnSlot(variant, pos, { subType = subType, seed = seed })
             elseif eType == EntityType.ENTITY_EFFECT then
-                return MockIsaac.SpawnEffect(variant, pos, spawner, { velocity = vel, subType = subType, seed = seed })
+                local fx = MockIsaac.SpawnEffect(variant, pos, spawner, { velocity = vel, subType = subType, seed = seed })
+                -- Real Isaac.Spawn(ENTITY_EFFECT) returns base Entity userdata (no .Scale/.Timeout/:SetTimeout without :ToEffect()).
+                local baseProxy = setmetatable({ _effect = fx }, {
+                    __index = function(self, k)
+                        if k == "Scale" or k == "Timeout" or k == "SetTimeout" then
+                            return nil
+                        end
+                        if k == "ToEffect" then
+                            return function()
+                                return self._effect
+                            end
+                        end
+                        return self._effect[k]
+                    end,
+                    __newindex = function(self, k, v)
+                        if k == "Scale" or k == "Timeout" then
+                            error("LuaBridge base Entity has no field '" .. tostring(k) .. "' (call :ToEffect() first)", 2)
+                        end
+                        self._effect[k] = v
+                    end,
+                })
+                return baseProxy
             elseif eType == EntityType.ENTITY_POOP then
                 return MockIsaac.SpawnEntityPoop(variant, pos, spawner, { velocity = vel, subType = subType, seed = seed })
             elseif eType >= 10 and eType < 1000 then
@@ -3446,11 +3487,13 @@ end
 
 function MockIsaac.SpawnDarkEsau(pos, opts)
     opts = opts or {}
+    local defaultFlags = EntityFlag.FLAG_NO_STATUS_EFFECTS
+    local flags = (opts.entityFlags ~= nil) and (opts.entityFlags | defaultFlags) or defaultFlags
     return MockIsaac.AddEnemy(EntityType.ENTITY_DARK_ESAU, 0, pos or Vector(260, 260), opts.hp or 1000, {
         maxHp = opts.maxHp or 1000,
         velocity = opts.velocity or Vector(0, 0),
         isBoss = opts.isBoss == true,
-        entityFlags = opts.entityFlags or 0,
+        entityFlags = flags,
         seed = opts.seed,
     })
 end
@@ -3495,6 +3538,7 @@ function MockIsaac.SpawnTear(pos, vel, spawner, opts)
         TearFlags = opts.tearFlags or 0,
         Height = opts.height or -23,
         FallingSpeed = opts.fallingSpeed or 0,
+        FallingAcceleration = opts.fallingAcceleration or 0,
         InitSeed = opts.seed or MockIsaac._allocSeed(),
         Index = MockIsaac._allocIndex(),
         _data = {},

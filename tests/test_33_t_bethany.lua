@@ -171,4 +171,30 @@ return {
         assert(#beamsNow - beamsBefore == 1, "Expected 1 Starlight Laser from Core Star on Lemegeton volley")
         assert(approxEqual(hpBefore - foe.HitPoints, 6.0 * 1.6, 0.1), "Expected 1.6x controlled Core Star volley damage")
     end,
+
+    test_mid_run_pickup_heals_existing_wisps_and_core_stars_skip_fresh_corpses = function()
+        local _, _, Registry, SaveManager, _, Seal = setup()
+        local def = Registry.GetByKey("t_bethany")
+        local p = T.CreatePlayer(PlayerType.PLAYER_BETHANY_B, { damage = 10.0 })
+
+        -- Wisp already exists and is damaged BEFORE picking up Seal of Solomon mid-run
+        local preWisp = p:AddItemWisp(CollectibleType.COLLECTIBLE_SAD_ONION, p.Position)
+        preWisp.MaxHitPoints = 4
+        preWisp.HitPoints = 1
+        assert(Seal.HasShimmerWard(preWisp) == false)
+
+        p:AddCollectible(def.itemId, 0, true)
+        assert(preWisp.HitPoints == 4 and Seal.HasShimmerWard(preWisp) == true,
+            "Mid-run Seal of Solomon pickup must immediately heal and ward existing item wisps")
+
+        -- 2 Core Stars with 1 weak enemy (5 HP) and 1 living enemy (100 HP):
+        -- Star #1 kills weakFoe, Star #2 MUST re-target livingFoe instead of shooting weakFoe's corpse!
+        SaveManager.GetRelicData(p, "t_bethany").coreStarCount = 2
+        local weakFoe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(330, 280), 5)
+        local liveFoe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(420, 280), 100)
+        T.AdvanceFrames(65)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, p)
+        assert(weakFoe:IsDead(), "Star #1 must kill weakFoe")
+        assert(liveFoe.HitPoints < 100, "Star #2 must re-check living enemies and target liveFoe instead of shooting weakFoe's corpse")
+    end,
 }

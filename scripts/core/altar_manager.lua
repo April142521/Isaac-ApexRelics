@@ -408,15 +408,38 @@ local function deductNonLethalHearts(player, amount)
     end
 end
 
+local function resolveInventoryTwin(player)
+    if player == nil or PlayerType == nil or type(player.GetPlayerType) ~= "function" then
+        return player
+    end
+    local okPt, pt = pcall(player.GetPlayerType, player)
+    if not okPt or pt ~= PlayerType.PLAYER_THESOUL_B then
+        return player
+    end
+    for _, methodName in ipairs({ "GetMainTwin", "GetOtherTwin" }) do
+        if type(player[methodName]) == "function" then
+            local okT, twin = pcall(player[methodName], player)
+            if okT and twin ~= nil and not isSameEntity(twin, player) and type(twin.GetPlayerType) == "function" then
+                local okTPt, tPt = pcall(twin.GetPlayerType, twin)
+                if okTPt and tPt == PlayerType.PLAYER_THEFORGOTTEN_B then
+                    return twin
+                end
+            end
+        end
+    end
+    return player
+end
+
 local function applyCost(player, plan, seed)
     if not player or type(plan) ~= "table" then
         return
     end
+    local invPlayer = resolveInventoryTwin(player)
     local kind = plan.kind
     if kind == "passive" then
         local chosen = pickPassiveToRemove(plan.passiveCandidates, seed)
-        if chosen ~= nil and type(player.RemoveCollectible) == "function" then
-            player:RemoveCollectible(chosen)
+        if chosen ~= nil and type(invPlayer.RemoveCollectible) == "function" then
+            invPlayer:RemoveCollectible(chosen)
         end
     elseif kind == "heart" then
         deductNonLethalHearts(player, plan.hearts or 0)
@@ -431,8 +454,8 @@ local function applyCost(player, plan, seed)
             player:AddCoins(-currentCoins)
         end
         local chosen = pickPassiveToRemove(plan.passiveCandidates, seed)
-        if chosen ~= nil and type(player.RemoveCollectible) == "function" then
-            player:RemoveCollectible(chosen)
+        if chosen ~= nil and type(invPlayer.RemoveCollectible) == "function" then
+            invPlayer:RemoveCollectible(chosen)
         end
     elseif kind == "coins_all" then
         local currentCoins = getNum(player, "GetNumCoins")
@@ -751,7 +774,8 @@ end
 function AltarManager.EvaluateCost(player, relicDef)
     local resolvedDef = relicDef or (player and Registry.GetByPlayer(player) or nil)
     local archetype = (resolvedDef and resolvedDef.costArchetype) or "standard"
-    local candidates = collectEligiblePassives(player)
+    local invPlayer = resolveInventoryTwin(player)
+    local candidates = collectEligiblePassives(invPlayer)
 
     if archetype == "wealth" then
         local coins = getNum(player, "GetNumCoins")
@@ -1072,16 +1096,17 @@ function AltarManager.TryPurchaseAltar(pickup, player)
     -- Mark collected BEFORE AddCollectible so PoolManager's MC_POST_ADD_COLLECTIBLE does not double-fire hooks.
     SaveManager.MarkRelicCollected(slotKey)
 
+    local recipient = resolveInventoryTwin(player)
     local playerAlreadyHas = false
-    if type(player.HasCollectible) == "function" then
-        local okHas, res = pcall(player.HasCollectible, player, relicDef.itemId)
+    if type(recipient.HasCollectible) == "function" then
+        local okHas, res = pcall(recipient.HasCollectible, recipient, relicDef.itemId)
         playerAlreadyHas = okHas and res == true
     end
-    if not playerAlreadyHas and type(player.AddCollectible) == "function" then
-        player:AddCollectible(relicDef.itemId, 0, true)
+    if not playerAlreadyHas and type(recipient.AddCollectible) == "function" then
+        recipient:AddCollectible(relicDef.itemId, 0, true)
     end
 
-    mirrorRelicToCompanion(player, relicDef)
+    mirrorRelicToCompanion(recipient, relicDef)
 
     if type(player.AnimateCollectible) == "function" then
         pcall(player.AnimateCollectible, player, relicDef.itemId)
