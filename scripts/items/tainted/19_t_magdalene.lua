@@ -444,34 +444,39 @@ local function onPrePlayerCollision(_, player, collider)
         return nil
     end
     -- NEVER grant i-frames in MC_PRE_PLAYER_COLLISION (would pre-empt vanilla contact/hug damage);
-    -- only record whether the player was vulnerable before contact for MC_POST_PLAYER_COLLISION.
+    -- record vulnerability + colliderKey so MC_POST_PLAYER_COLLISION still grants extended i-frames
+    -- even if a boosted hug one-shots the enemy before MC_POST_PLAYER_COLLISION fires.
     preCollisionVulnerable[utils.GetEntityKey(player)] = {
         frame = getFrameCount(),
+        colliderKey = utils.GetEntityKey(collider),
         vulnerable = not isPlayerAlreadyInvulnerable(player),
     }
     return nil
 end
 
 local function onPostPlayerCollision(_, player, collider)
-    if inShockwave or not hasArdour(player) then
+    if inShockwave or collider == nil or not hasArdour(player) then
         return
     end
     local utils = getUtils()
-    if not utils.IsHostileEnemy(collider) then
+    local pKey = utils.GetEntityKey(player)
+    local cKey = utils.GetEntityKey(collider)
+    local snap = preCollisionVulnerable[pKey]
+    local matchedPreSnap = (snap ~= nil and snap.frame == getFrameCount() and snap.colliderKey == cKey)
+    if matchedPreSnap then
+        preCollisionVulnerable[pKey] = nil
+    elseif not utils.IsHostileEnemy(collider) then
         return
     end
-    local pKey = utils.GetEntityKey(player)
-    local snap = preCollisionVulnerable[pKey]
-    preCollisionVulnerable[pKey] = nil
     local wasVulnerable = false
-    if snap ~= nil and snap.frame == getFrameCount() then
+    if matchedPreSnap then
         wasVulnerable = (snap.vulnerable == true)
     else
         wasVulnerable = not isPlayerAlreadyInvulnerable(player)
     end
     if wasVulnerable then
         grantExtendedIframes(player)
-        triggerHeartbreakShockwave(player, utils.GetEntityKey(collider))
+        triggerHeartbreakShockwave(player, cKey)
     end
 end
 

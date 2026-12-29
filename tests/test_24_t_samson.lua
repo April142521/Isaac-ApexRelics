@@ -262,6 +262,16 @@ return {
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
         assert(evalCount == 1,
             "Rolling persisted permDamage back to 0 (e.g. Glowing Hourglass) must still trigger cache refresh, got evalCount=" .. evalCount)
+
+        -- Rolling back to snapshot BEFORE relicData existed (rawR == nil) must also trigger cache refresh
+        rData.permDamage = 1.8
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        local pState = SaveManager.GetRunState().players[SaveManager.GetPlayerSlotKey(player)]
+        pState.relicData.t_samson = nil
+        evalCount = 0
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(evalCount == 1,
+            "Rolling back to pre-relicData state (rawR == nil) must still refresh cache, got evalCount=" .. evalCount)
         player.EvaluateItems = origEval
 
         -- Crimson Wave must pass real EntityRef

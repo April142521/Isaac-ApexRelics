@@ -673,19 +673,19 @@ local function onPostPeffectUpdate(_, player)
     end
     wasBerserkMap[slotKey] = nowBerserk
 
-    -- Reconcile persisted permanent stats after Save & Continue without 60-FPS cache thrash
+    -- Reconcile persisted permanent stats after Save & Continue / Glowing Hourglass without 60-FPS cache thrash
     if SaveManagerRef ~= nil and type(SaveManagerRef.GetRunState) == "function" then
         local rs = SaveManagerRef.GetRunState()
         local pState = rs and rs.players and rs.players[slotKey]
         local rawR = pState and pState.relicData and pState.relicData[BerserkersJawbone.Key]
-        if type(rawR) == "table" then
-            local sig = string.format("%.3f:%.3f", rawR.permDamage or 0, rawR.permTps or 0)
-            local prevSig = lastSyncedSig[slotKey]
-            if prevSig ~= sig then
-                lastSyncedSig[slotKey] = sig
-                if prevSig ~= nil or (rawR.permDamage or 0) > 0 or (rawR.permTps or 0) > 0 then
-                    refreshPermCache(player)
-                end
+        local permDmg = (type(rawR) == "table" and isFinite(rawR.permDamage)) and rawR.permDamage or 0
+        local permTps = (type(rawR) == "table" and isFinite(rawR.permTps)) and rawR.permTps or 0
+        local sig = string.format("%.3f:%.3f", permDmg, permTps)
+        local prevSig = lastSyncedSig[slotKey]
+        if prevSig ~= sig then
+            lastSyncedSig[slotKey] = sig
+            if prevSig ~= nil or permDmg > 0 or permTps > 0 then
+                refreshPermCache(player)
             end
         end
     end

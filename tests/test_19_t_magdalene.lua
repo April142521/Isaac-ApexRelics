@@ -259,5 +259,18 @@ return {
             "MC_POST_PLAYER_COLLISION must still grant >=45f i-frames even when shockwave already fired in MC_ENTITY_TAKE_DMG")
         assert(approxEqual(bystander.HitPoints, hpAfterTakeDmg, 1e-4),
             "MC_POST_PLAYER_COLLISION must NOT double-blast bystander on the same hug collision")
+
+        -- Lethal one-shot hug (enemy dies inside MC_ENTITY_TAKE_DMG BEFORE MC_POST_PLAYER_COLLISION fires)
+        -- MUST still grant >=45f extended i-frames!
+        T.AdvanceFrames(60)
+        player._invulnFrames = 0
+        local fragile = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(315, 260), 15)
+        T.FireCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, 0, player, fragile, false)
+        fragile:TakeDamage(10.0, DamageFlag.DAMAGE_SPAWN_TEMP_HEART, EntityRef(player), 0)
+        assert(fragile:IsDead() == true, "Expected boosted hug to one-shot 15-HP enemy")
+        assert(player:GetDamageCooldown() == 0, "I-frames must remain 0 until MC_POST_PLAYER_COLLISION")
+        T.FireCallback(ModCallbacks.MC_POST_PLAYER_COLLISION, 0, player, fragile, false)
+        assert(player:GetDamageCooldown() >= 45,
+            "Lethal one-shot hug must STILL grant >=45f extended i-frames in MC_POST_PLAYER_COLLISION, got " .. tostring(player:GetDamageCooldown()))
     end,
 }
