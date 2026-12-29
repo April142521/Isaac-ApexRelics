@@ -321,6 +321,9 @@ local function refractFromCursedEnemy(player, hitNpc)
                         else
                             beam.MaxDistance = dist + 16.0
                         end
+                        if type(beam.RecalculateSamplesNextUpdate) == "function" then
+                            beam:RecalculateSamplesNextUpdate()
+                        end
                         beam.CollisionDamage = forkDmg
                     end)
                     if type(beam.GetData) == "function" then
@@ -359,7 +362,8 @@ local function spawnBloodMist(pos, owner, now)
     }
 
     if Isaac ~= nil and type(Isaac.Spawn) == "function" and EffectVariant ~= nil then
-        local mistVar = EffectVariant.SMOKE_CLOUD or EffectVariant.PLAYER_CREEP_RED
+        -- Use strictly non-damaging visual MIST (138) / BLOOD_SPLAT (7), never damaging SMOKE_CLOUD (141).
+        local mistVar = EffectVariant.MIST or EffectVariant.BLOOD_SPLAT
         if mistVar ~= nil then
             local ok, eff = pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, mistVar, 0, zonePos, Vector(0, 0), owner)
             if ok and eff ~= nil then
@@ -375,6 +379,7 @@ local function spawnBloodMist(pos, owner, now)
                     local okD, d = pcall(eff.GetData, eff)
                     if okD and type(d) == "table" then
                         d[MIST_FLAG] = true
+                        d.ApexReactionVfx = true
                     end
                 end
             end
@@ -445,10 +450,9 @@ local function onPostNewRoom()
     resetRoomState()
 end
 
-local function onUseHemoptysis(_, itemId, _rng, player)
-    local hemId = (CollectibleType ~= nil and CollectibleType.COLLECTIBLE_HEMOPTYSIS) or 726
-    if itemId ~= hemId or not hasCovenant(player) then
-        return nil
+local function onPostBrimstoneSneeze(_, player)
+    if not hasCovenant(player) then
+        return
     end
     local now = getFrameCount()
     local center = player.Position or Vector(320, 280)
@@ -459,7 +463,6 @@ local function onUseHemoptysis(_, itemId, _rng, player)
             applyBloodCurse(foe, now)
         end
     end
-    return nil
 end
 
 local function onPostLaserCollision(_, laser, collider)
@@ -617,11 +620,14 @@ local function unregisterCallbacks(mod)
         mod:RemoveCallback(ModCallbacks.MC_PRE_CHANGE_ROOM, onPreChangeRoom)
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
-    mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseHemoptysis)
+    if hasCallback("MC_POST_BRIMSTONE_SNEEZE") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_BRIMSTONE_SNEEZE, onPostBrimstoneSneeze)
+    end
     if hasCallback("MC_POST_LASER_COLLISION") then
         mod:RemoveCallback(ModCallbacks.MC_POST_LASER_COLLISION, onPostLaserCollision)
+    else
+        mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
     end
-    mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
     mod:RemoveCallback(ModCallbacks.MC_POST_NPC_DEATH, onPostNpcDeath)
     mod:RemoveCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
 end
@@ -644,19 +650,23 @@ function CovenantOfHemoptysis.Init(mod, ctx)
         return
     end
 
-    local hemId = (CollectibleType ~= nil and CollectibleType.COLLECTIBLE_HEMOPTYSIS) or 726
-
     modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
     modRef:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     if hasCallback("MC_PRE_CHANGE_ROOM") then
         modRef:AddCallback(ModCallbacks.MC_PRE_CHANGE_ROOM, onPreChangeRoom)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
-    modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseHemoptysis, hemId)
+    if hasCallback("MC_POST_BRIMSTONE_SNEEZE") then
+        modRef:AddCallback(ModCallbacks.MC_POST_BRIMSTONE_SNEEZE, onPostBrimstoneSneeze)
+    end
+    -- Register onEntityTakeDmg ONLY when MC_POST_LASER_COLLISION is absent:
+    -- REPENTOGON 1.0.12e main_ex.lua:1339 drops extraSource in MC_ENTITY_TAKE_DMG, which would
+    -- otherwise let refracted fork beams recursively trigger refraction while primary Brimstone is active.
     if hasCallback("MC_POST_LASER_COLLISION") then
         modRef:AddCallback(ModCallbacks.MC_POST_LASER_COLLISION, onPostLaserCollision)
+    else
+        modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
     end
-    modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
     modRef:AddCallback(ModCallbacks.MC_POST_NPC_DEATH, onPostNpcDeath)
     modRef:AddCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
 end

@@ -190,4 +190,65 @@ return {
         local slot = SaveManager.GetRunState().players[SaveManager.GetPlayerSlotKey(nonHolder)]
         assert(slot == nil or slot.relicData == nil or slot.relicData.t_bluebaby == nil)
     end,
+
+    test_prevents_hold_swap_exploit_single_poop_self_reaction_natural_poop_autoreact_and_fire_wave = function()
+        local Cesspool, Registry, SaveManager = setupModule()
+        local def = Registry.GetByKey("t_bluebaby")
+        local player = T.CreatePlayer(PlayerType.PLAYER_BLUEBABY_B, {
+            soulHearts = 6,
+            damage = 4.0,
+            poopMana = 2,
+            position = Vector(200, 260),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        -- (1) Magma burst must NEVER spawn EffectVariant.FIRE_WAVE (148) which emits untagged child FIRE_JETs
+        T.SpawnEntityPoop(EntityPoopVariant.FLAMING, Vector(210, 260), player)
+        T.SpawnEntityPoop(EntityPoopVariant.STINKY, Vector(230, 260), player)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(#Isaac.FindByType(EntityType.ENTITY_EFFECT, EffectVariant.FIRE_WAVE) == 0,
+            "Magma burst must use passive VFX, never live EffectVariant.FIRE_WAVE spawner")
+        assert(Cesspool.GetReactionCount() == 1)
+
+        -- (2) Entering a new room with 2 pre-existing natural GRID_POOPs must NOT spend highTierCharges or auto-react!
+        T.ClearRoomEntities()
+        T.AddPoop(Vector(160, 200), { variant = GridPoopVariant.NORMAL })
+        T.AddPoop(Vector(200, 200), { variant = GridPoopVariant.NORMAL })
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        local rData = SaveManager.GetRelicData(player, "t_bluebaby")
+        local chargesBefore = rData.highTierCharges
+        T.AdvanceFrames(25)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Cesspool.GetReactionCount() == 1, "Natural pre-existing room GRID_POOPs must NOT auto-react on entry")
+        assert(rData.highTierCharges == chargesBefore, "Natural room GRID_POOPs must NOT consume highTierCharges")
+
+        -- (3) Zero-mana Hold-swap (slot 0 changes while mana stays equal) must NOT emit synthetic element nodes or trigger reactions!
+        player:SetPoopSpell(0, PoopSpellType.SPELL_BURNING)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        player:SetPoopSpell(0, PoopSpellType.SPELL_STINKY) -- 0-mana Hold swap!
+        T.AdvanceFrames(2)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        player:SetPoopSpell(0, PoopSpellType.SPELL_BURNING) -- 0-mana Hold swap back!
+        T.AdvanceFrames(2)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Cesspool.GetReactionCount() == 1, "Zero-mana Hold-swap must NEVER trigger reactions")
+
+        -- (4) Single normal poop throw in an empty room (ENTITY_POOP + slot-0 spell drop on same frame) with highTierCharges >= 2 must NOT self-react!
+        T.ClearRoomEntities()
+        T.SetGridEntity(Vector(160, 200), nil)
+        T.SetGridEntity(Vector(200, 200), nil)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.AdvanceFrames(20)
+        player:AddPoopMana(2)
+        player:SetPoopSpell(0, PoopSpellType.SPELL_POOP)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        local chargesBeforeSingle = rData.highTierCharges
+        player:AddPoopMana(-1)
+        player:SetPoopSpell(0, PoopSpellType.SPELL_CORNY)
+        T.SpawnEntityPoop(EntityPoopVariant.NORMAL, player.Position + Vector(12, 0), player)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Cesspool.GetReactionCount() == 1, "A single thrown normal poop must NEVER self-react into fire+poison")
+        assert(rData.highTierCharges == chargesBeforeSingle - 1,
+            "Single thrown normal poop must consume at most 1 highTierCharge (not 2 via duplicate spell node)")
+    end,
 }

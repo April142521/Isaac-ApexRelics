@@ -491,18 +491,18 @@ local function installEnums(profile)
         MC_POST_EFFECT_RENDER = 56,
         MC_PRE_NPC_UPDATE = 69,
         -- REPENTOGON 1.0.12e callbacks
-        MC_PRE_PICKUP_RENDER = 1002,
+        MC_PRE_PICKUP_RENDER = 1083,
         MC_PRE_ADD_COLLECTIBLE = 1004,
         MC_POST_ADD_COLLECTIBLE = 1005,
         MC_POST_ENTITY_TAKE_DMG = 1006,
         MC_PRE_PLAYER_TAKE_DMG = 1008,
         MC_POST_PLAYER_ADD_HEARTS = 1010,
         MC_POST_PLAYER_REVIVE = 1012,
-        MC_PRE_PICKUP_MORPH = 1015,
+        MC_PRE_PICKUP_MORPH = 1213,
         MC_POST_TRIGGER_COLLECTIBLE_REMOVED = 1020,
         MC_PRE_TRIGGER_PLAYER_DEATH = 1022,
         MC_POST_PLAYER_NEW_ROOM_TEMP_EFFECTS = 1025,
-        MC_PRE_CHANGE_ROOM = 1030,
+        MC_PRE_CHANGE_ROOM = 1061,
         MC_POST_TEAR_DEATH = 1033,
         MC_PRE_ITEM_OVERLAY_SHOW = 1040,
         MC_PRE_ROOM_EXIT = 1043,
@@ -985,26 +985,27 @@ local function installEnums(profile)
 
     _G.SoundEffect = {
         SOUND_NULL = 0,
-        SOUND_BLOOD_LASER = 7,
+        SOUND_BLOOD_LASER = 5,
         SOUND_GOLD_HEART = 15,
-        SOUND_HOLY = 18,
         SOUND_DEVILROOM_APPEAR = 27,
         SOUND_DEATH_BURST_LARGE = 28,
         SOUND_ANGEL_ROOM = 28,
-        SOUND_EXPLOSION_STRONG = 29,
         SOUND_FART = 37,
+        SOUND_HOLY = 54,
         SOUND_MEAT_IMPACTS = 69,
         SOUND_BLACK_POOF = 80,
         SOUND_POWERUP1 = 128,
         SOUND_POWERUP_SPEWER = 132,
         SOUND_LIGHTBOLT = 172,
+        SOUND_BLOODSHOOT = 178,
+        SOUND_EXPLOSION_STRONG = 184,
         SOUND_HEARTIN = 212,
         SOUND_HEARTOUT = 213,
         SOUND_PENNYPICKUP = 234,
         SOUND_SUPERHOLY = 266,
         SOUND_THUMBSUP = 267,
         SOUND_THUMBS_DOWN = 268,
-        SOUND_HOLY_MANTLE = 415,
+        SOUND_HOLY_MANTLE = 277,
         SOUND_BONE_SNAP = 462,
         SOUND_SWORD_SPIN = 538,
         SOUND_LAZARUS_FLIP_DEAD = 582,
@@ -1366,9 +1367,11 @@ local function installEnums(profile)
         SHOCKWAVE_DIRECTIONAL = 67,
         DICE_FLOOR = 76,
         CREEP_SLIPPERY_BROWN = 94,
+        BROWN_CLOUD = 105,
         FART_RING = 106,
         BLACK_HOLE = 107,
         HALLOWED_GROUND = 112,
+        MIST = 138,
         SMOKE_CLOUD = 141,
         FARTWAVE = 143,
         FIRE_JET = 147,
@@ -1762,7 +1765,7 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetActiveCharge(slot) return self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
     function EntityPlayerMT:SetActiveCharge(c, slot) self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] = c end
     function EntityPlayerMT:GetBatteryCharge(slot) return (self._batteryCharges and self._batteryCharges[slot or ActiveSlot.SLOT_PRIMARY]) or 0 end
-    function EntityPlayerMT:GetMaxCharge(slot)
+    function EntityPlayerMT:GetActiveMaxCharge(slot)
         slot = slot or ActiveSlot.SLOT_PRIMARY
         local activeId = self:GetActiveItem(slot)
         if type(activeId) ~= "number" or activeId <= 0 then
@@ -1783,7 +1786,7 @@ function MockIsaac.Reset(profile)
         if type(activeId) ~= "number" or activeId <= 0 then
             return false
         end
-        return self:GetActiveCharge(slot) < self:GetMaxCharge(slot)
+        return self:GetActiveCharge(slot) < self:GetActiveMaxCharge(slot)
     end
     function EntityPlayerMT:AddWisp(collectibleId, pos, _adjustOrbitLayer)
         local spawnPos = pos or self.Position or VectorCtor(320, 280)
@@ -2168,6 +2171,7 @@ function MockIsaac.Reset(profile)
     function EntityLaserMT:SetTimeout(t) self.Timeout = t end
     function EntityLaserMT:GetTimeout() return self.Timeout end
     function EntityLaserMT:SetMaxDistance(d) self.MaxDistance = d end
+    function EntityLaserMT:RecalculateSamplesNextUpdate() self._recalcSamplesCalled = true end
     function EntityLaserMT:IsActive() return not self._removed and (self.Timeout == nil or self.Timeout > 0 or self.Timeout == -1) end
     function EntityLaserMT:Remove()
         self._removed = true
@@ -2677,11 +2681,12 @@ function MockIsaac.SetGridEntity(idxOrPos, gridType, opts)
         or gridType == GridEntityType.GRID_ROCK_ALT2
         or gridType == GridEntityType.GRID_ROCK_GOLD
     local grid = {
-        Desc = { Type = gridType },
+        Desc = { Type = gridType, Variant = opts.variant or 0 },
         State = opts.state or 0,
         CollisionClass = opts.collisionClass ~= nil and opts.collisionClass or defaultCollision,
         Position = room:GetGridPosition(idx),
         GetType = function(self) return self.Desc.Type end,
+        GetVariant = function(self) return self.Desc.Variant or 0 end,
         GetGridIndex = function() return idx end,
         GetSaveState = function(self) return { State = self.State } end,
         ToRock = function(self)
@@ -2963,8 +2968,7 @@ function MockIsaac.AddPoop(idxOrPos, opts)
     local room = Game():GetRoom()
     local idx = (type(idxOrPos) == "number") and idxOrPos or room:GetGridIndex(idxOrPos)
     local grid = MockIsaac.SetGridEntity(idx, GridEntityType.GRID_POOP, opts)
-    grid.Variant = opts.variant or 0
-    grid.Desc.Variant = grid.Variant
+    grid.Desc.Variant = opts.variant or 0
     grid.Desc.SpawnSeed = opts.seed or MockIsaac._allocSeed()
     grid.ToPoop = function(self) return self end
     grid.Destroy = function(self, immediate)
@@ -2972,6 +2976,12 @@ function MockIsaac.AddPoop(idxOrPos, opts)
     end
     MockIsaac.FireCallback(ModCallbacks.MC_POST_GRID_ENTITY_SPAWN, GridEntityType.GRID_POOP, grid)
     return grid
+end
+
+function MockIsaac.TriggerPoopUpdate(poop)
+    if not poop then return nil end
+    local variant = (type(poop.GetVariant) == "function" and poop:GetVariant()) or (poop.Desc and poop.Desc.Variant) or 0
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_GRID_ENTITY_POOP_UPDATE, variant, poop)
 end
 
 function MockIsaac.TriggerSlotUpdate(slot)
@@ -2989,10 +2999,7 @@ function MockIsaac.TriggerLaserCollision(laser, collider)
     return MockIsaac.FireCallback(ModCallbacks.MC_POST_LASER_COLLISION, laser.Variant, laser, collider)
 end
 
-function MockIsaac.TriggerPoopUpdate(poop)
-    if not poop then return nil end
-    return MockIsaac.FireCallback(ModCallbacks.MC_POST_GRID_ENTITY_POOP_UPDATE, poop.Variant or 0, poop)
-end
+-- TriggerPoopUpdate moved above alongside AddPoop
 
 function MockIsaac.TriggerPlayerRevive(player)
     if not player then return false end
@@ -3259,8 +3266,9 @@ end
 function MockIsaac.TriggerFamiliarCollision(familiar, collider, low)
     if not familiar then return nil end
     local pre = MockIsaac.FireCallback(ModCallbacks.MC_PRE_FAMILIAR_COLLISION, familiar.Variant, familiar, collider, low == true)
-    if pre == false then
-        return false
+    -- Real Isaac/REPENTOGON: returning true (or { Collide = false }) ignores collision; false forces physical collision.
+    if pre == true or (type(pre) == "table" and pre.Collide == false) then
+        return pre
     end
     MockIsaac.FireCallback(ModCallbacks.MC_POST_FAMILIAR_COLLISION, familiar.Variant, familiar, collider, low == true)
     return pre
@@ -3359,6 +3367,11 @@ function MockIsaac.FireCallback(callbackId, param, ...)
     if callbackId == ModCallbacks.MC_ENTITY_TAKE_DMG then
         local n = select("#", ...)
         local args = { ... }
+        -- Real REPENTOGON 1.0.12e main_ex.lua:1339 passes strictly 5 args and drops extraSource (arg 6).
+        if state.profile == "1.0.12e" and n > 5 then
+            n = 5
+            args[6] = nil
+        end
         local modified = false
         local outTable = nil
         for _, entry in ipairs(list) do

@@ -188,4 +188,42 @@ return {
         T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
     end,
+
+    test_pre_collision_never_preempts_damage_or_grants_infinite_invincibility = function()
+        local _Ardour, Registry = setupModule()
+        local def = Registry.GetByKey("t_magdalene")
+        local player = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE_B, {
+            hearts = 10,
+            maxHearts = 10,
+            damage = 5.0,
+            position = Vector(300, 260),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(315, 260), 100)
+
+        -- MC_PRE_PLAYER_COLLISION MUST NOT set i-frames before vanilla collision/hug runs!
+        T.FireCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, 0, player, foe, false)
+        assert(player:GetDamageCooldown() == 0,
+            "MC_PRE_PLAYER_COLLISION must never grant i-frames before vanilla contact/hug resolves")
+
+        -- After full collision (PRE -> POST), extended i-frames (45f) are granted once
+        T.TriggerPlayerCollision(player, foe, false)
+        assert(player:GetDamageCooldown() >= 45)
+
+        -- Re-colliding 20 frames later while 25 frames of i-frames remain MUST NOT refresh cooldown to 45 (prevents infinite god-mode!)
+        T.AdvanceFrames(20)
+        player._invulnFrames = 25
+        T.TriggerPlayerCollision(player, foe, false)
+        assert(player:GetDamageCooldown() == 25,
+            "Colliding during active i-frames must NOT reset cooldown to 45 (infinite invincibility bug), got " .. tostring(player:GetDamageCooldown()))
+
+        -- Non-hug swinging knife melee (1.0.12e drops extraSource) must NOT get 3.5x hug scaling!
+        local knife = T.SpawnKnife(KnifeVariant.MOMS_KNIFE, 0, player.Position, player, { swinging = true })
+        local target = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(340, 260), 100)
+        target:TakeDamage(10.0, 0, { Entity = player }, 0)
+        assert(approxEqual(target.HitPoints, 90.0, 1e-3),
+            "Active swinging knife melee must NOT receive hug damage multiplier, got HP " .. tostring(target.HitPoints))
+        knife:Remove()
+    end,
 }

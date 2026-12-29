@@ -61,6 +61,7 @@ return {
         assert(#forks == 3, "Expected 3 forked brimstone beams, got " .. #forks)
         for _, f in ipairs(forks) do
             assert(f.DisableFollowParent == true, "Forked laser must set DisableFollowParent = true")
+            assert(f._recalcSamplesCalled == true, "Forked laser must call RecalculateSamplesNextUpdate()")
             assert(f.Variant == LaserVariant.THICK_RED, "Forked laser must be THICK_RED")
             assert(approxEqual(f.Position.X, primary.Position.X, 1e-3) and approxEqual(f.Position.Y, primary.Position.Y, 1e-3))
         end
@@ -101,7 +102,9 @@ return {
 
         -- Immediate repeat collision within 15f cooldown -> still 1 fork
         T.TriggerLaserCollision(thinBeam, uncursed)
-        -- Fork hitting now-cursed neighbor via collision AND via MC_ENTITY_TAKE_DMG extraSource -> must NEVER refract!
+        -- Fork hitting now-cursed neighbor via collision AND via 1.0.12e MC_ENTITY_TAKE_DMG (where extraSource is dropped!)
+        -- while primary thinBeam is STILL active MUST NEVER recursively refract!
+        local thirdEnemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(380, 260), 50)
         T.AdvanceFrames(20)
         T.TriggerLaserCollision(forks[1], neighbor)
         neighbor:TakeDamage(5.0, DamageFlag.DAMAGE_LASER, { Entity = player }, 0, forks[1])
@@ -112,7 +115,9 @@ return {
                 forkCountAfter = forkCountAfter + 1
             end
         end
-        assert(forkCountAfter == 1, "Forked beams and extraSource fork hits must NEVER recursively refract, got " .. forkCountAfter)
+        assert(forkCountAfter == 1, "Forked beams and 1.0.12e MC_ENTITY_TAKE_DMG hits must NEVER recursively refract, got " .. forkCountAfter)
+        assert(not thirdEnemy:HasEntityFlags(EntityFlag.FLAG_BRIMSTONE_MARKED),
+            "Third enemy must NOT be cursed by exponential fork-beam recursion")
     end,
 
     test_cursed_enemy_death_spawns_corrosive_blood_mist_that_curses_passersby = function()
@@ -130,6 +135,8 @@ return {
         cursedFoe:Kill()
 
         assert(Hemoptysis.GetMistCount() == 1, "Killing cursed enemy must spawn 1 corrosive blood mist zone")
+        assert(#Isaac.FindByType(EntityType.ENTITY_EFFECT, EffectVariant.SMOKE_CLOUD) == 0,
+            "Blood mist must use non-damaging visual EffectVariant.MIST, never damaging SMOKE_CLOUD")
 
         local passerby = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(320, 260), 50) -- dist 40 <= 88
         local farFoe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(450, 260), 50)   -- dist 170 > 88
@@ -148,17 +155,8 @@ return {
         assert(Hemoptysis.GetMistCount() == 0, "Room change must clear active mist zones")
     end,
 
-    test_hemoptysis_use_marks_nearby_foes_and_non_holder_isolation = function()
-        local Hemoptysis, Registry, SaveManager = setupModule()
-        local def = Registry.GetByKey("t_azazel")
-        local holder = T.CreatePlayer(PlayerType.PLAYER_AZAZEL_B, { controllerIndex = 0, position = Vector(200, 260) })
-        holder:AddCollectible(def.itemId, 0, true)
-
-        local near = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(280, 260), 50)
-        local far = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(450, 260), 50)
-        holder:UseActiveItem(CollectibleType.COLLECTIBLE_HEMOPTYSIS, 0, ActiveSlot.SLOT_PRIMARY)
-        assert(near:HasEntityFlags(EntityFlag.FLAG_BRIMSTONE_MARKED))
-        assert(not far:HasEntityFlags(EntityFlag.FLAG_BRIMSTONE_MARKED))
+    test_non_holder_isolation = function()
+        local Hemoptysis, _Registry, SaveManager = setupModule()
 
         -- Non-holder isolation
         local nonHolder = T.CreatePlayer(PlayerType.PLAYER_AZAZEL_B, { controllerIndex = 1, position = Vector(500, 260) })

@@ -59,6 +59,7 @@ return {
         -- Dash 1: kill 1 -> 60% (108), kill 2 -> 80% (144), kill 3+ -> 100% (180), never overcharges
         player:GetEffects():AddNullEffect(NullItemID.ID_DARK_ARTS, false, 1)
         player:UseActiveItem(CollectibleType.COLLECTIBLE_DARK_ARTS, 0, ActiveSlot.SLOT_POCKET)
+        T.AdvanceFrames(1) -- past startFrame so vanilla discharge already finished
 
         local e1 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(215, 260), 10)
         local e2 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(225, 260), 10)
@@ -84,6 +85,7 @@ return {
         player:SetActiveCharge(0, ActiveSlot.SLOT_POCKET)
         player:GetEffects():AddNullEffect(NullItemID.ID_DARK_ARTS, false, 1)
         player:UseActiveItem(CollectibleType.COLLECTIBLE_DARK_ARTS, 0, ActiveSlot.SLOT_POCKET)
+        T.AdvanceFrames(1)
         for i = 1, 4 do
             local proj = T.SpawnProjectile(Vector(210 + i * 4, 260), Vector(-2, 0), nil)
             T.TriggerEntityRemove(proj)
@@ -230,5 +232,71 @@ return {
         assert(nonHolder:GetActiveCharge(ActiveSlot.SLOT_POCKET) == 0, "Non-holder must not receive charge refund")
         local slot = SaveManager.GetRunState().players[SaveManager.GetPlayerSlotKey(nonHolder)]
         assert(slot == nil or slot.relicData == nil or slot.relicData.t_judas == nil)
+    end,
+
+    test_dynamic_active_max_charge_shatter_grace_same_frame_defer_and_render_scroll = function()
+        local _Nightfall, Registry = setupModule()
+        local def = Registry.GetByKey("t_judas")
+        -- Custom dynamic max charge 100 (different from static ItemConfig 180 -> proves GetActiveMaxCharge is called!)
+        local player = T.CreatePlayer(PlayerType.PLAYER_JUDAS_B, {
+            position = Vector(200, 260),
+            damage = 4.0,
+            activeItems = { [ActiveSlot.SLOT_POCKET] = CollectibleType.COLLECTIBLE_DARK_ARTS },
+            activeCharges = { [ActiveSlot.SLOT_POCKET] = 100 },
+            maxCharges = { [ActiveSlot.SLOT_POCKET] = 100 },
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        -- Same-frame kill during MC_USE_ITEM before engine discharges to 0 must defer refund to next tick!
+        player:GetEffects():AddNullEffect(NullItemID.ID_DARK_ARTS, false, 1)
+        player:UseActiveItem(CollectibleType.COLLECTIBLE_DARK_ARTS, 0, ActiveSlot.SLOT_POCKET)
+        local sameFrameFoe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(210, 260), 10)
+        sameFrameFoe:Kill()
+        -- Simulate engine discharging slot to 0 right after MC_USE_ITEM on same frame
+        player:SetActiveCharge(0, ActiveSlot.SLOT_POCKET)
+        T.AdvanceFrames(1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(player:GetActiveCharge(ActiveSlot.SLOT_POCKET) == 60,
+            "Deferred same-frame kill must refund 60% of dynamic GetActiveMaxCharge(100) == 60, got " .. tostring(player:GetActiveCharge(ActiveSlot.SLOT_POCKET)))
+
+        -- End dash, then shatter 5 frozen enemy projectiles 2 frames AFTER ID_DARK_ARTS clears (shatter grace window!)
+        player:SetActiveCharge(0, ActiveSlot.SLOT_POCKET)
+        player:GetEffects():RemoveNullEffect(NullItemID.ID_DARK_ARTS, 1)
+        T.AdvanceFrames(35)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+
+        player:GetEffects():AddNullEffect(NullItemID.ID_DARK_ARTS, false, 1)
+        player:UseActiveItem(CollectibleType.COLLECTIBLE_DARK_ARTS, 0, ActiveSlot.SLOT_POCKET)
+        T.AdvanceFrames(5)
+        player:GetEffects():RemoveNullEffect(NullItemID.ID_DARK_ARTS, 1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player) -- dash ended, shatter grace open!
+        T.AdvanceFrames(2)
+        -- Friendly & CANT_HIT_PLAYER projectiles must NOT count
+        local fProj = T.SpawnProjectile(Vector(210, 260), Vector(1, 0), nil, { entityFlags = EntityFlag.FLAG_FRIENDLY })
+        local cProj = T.SpawnProjectile(Vector(210, 260), Vector(1, 0), nil, { projectileFlags = ProjectileFlags.CANT_HIT_PLAYER })
+        T.TriggerEntityRemove(fProj)
+        T.TriggerEntityRemove(cProj)
+        for i = 1, 5 do
+            local p = T.SpawnProjectile(Vector(205 + i * 3, 260), Vector(-1, 0), nil)
+            T.TriggerEntityRemove(p)
+        end
+        assert(player:GetActiveCharge(ActiveSlot.SLOT_POCKET) == 60,
+            "Projectiles shattered right at Dark Arts exit must still refund 60% (60/100), got " .. tostring(player:GetActiveCharge(ActiveSlot.SLOT_POCKET)))
+
+        -- MC_POST_RENDER must NOT double-subtract GetRenderScrollOffset()
+        T.SetRenderScrollOffset(Vector(40, 20))
+        local origRender = Sprite().Render
+        local lastPos = nil
+        local mt = getmetatable(Sprite())
+        local savedRender = mt.Render
+        mt.Render = function(self, pos)
+            lastPos = pos
+            return savedRender(self, pos)
+        end
+        T.FireCallback(ModCallbacks.MC_POST_RENDER)
+        mt.Render = savedRender
+        assert(lastPos ~= nil and approxEqual(lastPos.X, 200, 1e-2) and approxEqual(lastPos.Y, 260, 1e-2),
+            "MC_POST_RENDER must render at WorldToScreen(wp) without double-subtracting scroll offset, got " .. tostring(lastPos))
+        assert(origRender ~= nil)
     end,
 }

@@ -197,9 +197,11 @@ return {
         rData.rageAccelerateStacks = 10
         assert(Jawbone.GetNextBerserkThreshold(10) == 30)
         local berserkTriggered = 0
-        mod:AddCallback(ModCallbacks.MC_USE_ITEM, function(_, id)
+        local lastUsedSlot = nil
+        mod:AddCallback(ModCallbacks.MC_USE_ITEM, function(_, id, _rng, _p, _flags, slot)
             if id == CollectibleType.COLLECTIBLE_BERSERK then
                 berserkTriggered = berserkTriggered + 1
+                lastUsedSlot = slot
             end
         end, CollectibleType.COLLECTIBLE_BERSERK)
 
@@ -207,10 +209,32 @@ return {
         local boss = T.AddEnemy(EntityType.ENTITY_MONSTRO, 0, Vector(340, 260), 200, { isBoss = true })
         boss:TakeDamage(32.0, 0, { Entity = tear }, 0)
         assert(berserkTriggered == 1, "Expected accelerated threshold to ignite Berserk via UseActiveItem")
+        assert(lastUsedSlot == -1, "Synthetic auto-Berserk UseActiveItem MUST pass slot = -1 (not SLOT_PRIMARY), got " .. tostring(lastUsedSlot))
 
         -- Non-holder isolation
         local nonHolder = T.CreatePlayer(PlayerType.PLAYER_SAMSON_B, { controllerIndex = 1 })
         local slot = SaveManager.GetRunState().players[SaveManager.GetPlayerSlotKey(nonHolder)]
         assert(slot == nil or slot.relicData == nil or slot.relicData.t_samson == nil)
+    end,
+
+    test_continue_mid_berserk_does_not_regrant_free_poise_shield = function()
+        local Jawbone, Registry = setupModule()
+        local def = Registry.GetByKey("t_samson")
+        local player = T.CreatePlayer(PlayerType.PLAYER_SAMSON_B, { position = Vector(200, 260) })
+        player:AddCollectible(def.itemId, 0, true)
+
+        -- Enter Berserk and spend Poise Shield
+        player:GetEffects():AddCollectibleEffect(CollectibleType.COLLECTIBLE_BERSERK, false, 1)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Jawbone.HasPoiseShield(player) == true)
+        assert(player:TakeDamage(1, 0, nil, 0) == false)
+        assert(Jawbone.HasPoiseShield(player) == false)
+
+        -- Save & Continue while STILL in Berserk must NOT re-grant a free Poise Shield!
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        assert(Jawbone.HasPoiseShield(player) == false,
+            "Continuing mid-Berserk must NOT re-grant a free Poise Shield")
     end,
 }

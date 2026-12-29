@@ -45,6 +45,8 @@ local SaveManagerRef = nil
 local UtilsRef = defaultUtils
 
 local gameStarted = false
+local continueInitPending = false
+local continueInitDone = {}
 local inJawboneWave = false
 local inAutoBerserk = false
 local wasBerserkMap = {}
@@ -341,9 +343,9 @@ local function unleashCrimsonWave(player, knife)
             end
         end
 
-        -- Visual airborne room-piercing sword beam
+        -- Visual airborne room-piercing sword beam (CollisionDamage = 0 so ray deals exact 2.8x total damage)
         local beamVar = (TearVariant ~= nil and (TearVariant.SWORD_BEAM or TearVariant.BLOOD)) or 1
-        local visual = utils.SafeSpawnTear(player, beamVar, origin, dir * 16.0, baseDmg * 0.5, 1.6)
+        local visual = utils.SafeSpawnTear(player, beamVar, origin, dir * 16.0, 0.0, 1.6)
         if visual ~= nil then
             if TearFlags ~= nil then
                 if TearFlags.TEAR_PIERCING ~= nil then utils.AddTearFlag(visual, TearFlags.TEAR_PIERCING) end
@@ -404,6 +406,8 @@ end
 
 local function onPostGameStarted(_, isContinued)
     gameStarted = true
+    continueInitPending = (isContinued == true)
+    continueInitDone = {}
     inJawboneWave = false
     inAutoBerserk = false
     wasBerserkMap = {}
@@ -424,6 +428,8 @@ end
 
 local function onPreGameExit()
     gameStarted = false
+    continueInitPending = false
+    continueInitDone = {}
     inJawboneWave = false
     inAutoBerserk = false
     wasBerserkMap = {}
@@ -629,9 +635,11 @@ local function onPostEntityTakeDmg(_, entity, amount, _flags, source, _countdown
             if UseFlag ~= nil then
                 if UseFlag.USE_NOANIM ~= nil then useFlags = useFlags | UseFlag.USE_NOANIM end
                 if UseFlag.USE_NOCOSTUME ~= nil then useFlags = useFlags | UseFlag.USE_NOCOSTUME end
+                if UseFlag.USE_NOANNOUNCER ~= nil then useFlags = useFlags | UseFlag.USE_NOANNOUNCER end
             end
             inAutoBerserk = true
-            pcall(attacker.UseActiveItem, attacker, CollectibleType.COLLECTIBLE_BERSERK, useFlags, ActiveSlot.SLOT_PRIMARY)
+            -- Real Isaac API (resources/scripts/main.lua:916): pass -1 for synthetic uses not from an active slot.
+            pcall(attacker.UseActiveItem, attacker, CollectibleType.COLLECTIBLE_BERSERK, useFlags, -1)
             inAutoBerserk = false
         end
     else
@@ -645,6 +653,11 @@ local function onPostPeffectUpdate(_, player)
     end
     local slotKey = getSlotKey(player)
     local nowBerserk = isBerserkActive(player)
+    -- On Save & Continue mid-Berserk, baseline wasBerserkMap without granting a free fresh Poise Shield.
+    if continueInitPending and not continueInitDone[slotKey] then
+        continueInitDone[slotKey] = true
+        wasBerserkMap[slotKey] = nowBerserk
+    end
     local wasBerserk = wasBerserkMap[slotKey] == true
 
     if nowBerserk and not wasBerserk then
@@ -747,6 +760,8 @@ function BerserkersJawbone.Init(mod, ctx)
     UtilsRef = (ctx and ctx.Utils) or defaultUtils
 
     gameStarted = false
+    continueInitPending = false
+    continueInitDone = {}
     inJawboneWave = false
     inAutoBerserk = false
     wasBerserkMap = {}

@@ -227,4 +227,53 @@ return {
         local slot = SaveManager.GetRunState().players[SaveManager.GetPlayerSlotKey(nonHolder)]
         assert(slot == nil or slot.relicData == nil or slot.relicData.t_lazarus == nil)
     end,
+
+    test_continue_with_live_flipped_form_does_not_compound_projected_stats_and_ignores_room_clear_autoflip = function()
+        local _Hourglass, Registry = setupModule()
+        local def = Registry.GetByKey("t_lazarus")
+        local lazAlive = T.CreatePlayer(PlayerType.PLAYER_LAZARUS_B, {
+            controllerIndex = 0,
+            damage = 4.0,
+            maxFireDelay = 10,
+        })
+        local lazDead = T.CreatePlayer(PlayerType.PLAYER_LAZARUS2_B, {
+            controllerIndex = 0,
+            damage = 10.0,
+            maxFireDelay = 5,
+        })
+        lazAlive:SetFlippedForm(lazDead)
+        lazAlive:AddCollectible(def.itemId, 0, true)
+
+        -- Evaluate both forms so raw snapshots (4.0 & 10.0) persist and lazDead.Damage becomes projected 11.4
+        lazDead.Damage = 10.0
+        lazDead:AddCacheFlags(CacheFlag.CACHE_DAMAGE)
+        lazDead:EvaluateItems()
+        lazAlive.Damage = 4.0
+        lazAlive:AddCacheFlags(CacheFlag.CACHE_DAMAGE)
+        lazAlive:EvaluateItems()
+        lazDead.Damage = 10.0
+        lazDead:AddCacheFlags(CacheFlag.CACHE_DAMAGE)
+        lazDead:EvaluateItems()
+        assert(approxEqual(lazDead.Damage, 11.4, 1e-3))
+
+        -- Save & Continue with REAL non-nil GetFlippedForm() where lazDead.Damage is STILL 11.4 (inflated!)
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, lazAlive)
+
+        lazAlive.Damage = 4.0
+        lazAlive:AddCacheFlags(CacheFlag.CACHE_DAMAGE)
+        lazAlive:EvaluateItems()
+        -- Must project 35% of persisted raw 10.0 (== 7.5), NEVER 35% of inflated 11.4 (== 7.99)!
+        assert(approxEqual(lazAlive.Damage, 7.5, 1e-3),
+            "Continue with live GetFlippedForm must read persisted raw 10.0 (7.5), NOT compound inflated 11.4, got " .. tostring(lazAlive.Damage))
+
+        -- Vanilla room-clear auto-flip (form switches WITHOUT MC_USE_ITEM(FLIP)) must NOT trigger active-Flip burst!
+        local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 260), 50)
+        lazDead._invulnFrames = 0
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, lazAlive)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, lazDead) -- form swapped without active Flip
+        assert(lazDead:GetDamageCooldown() == 0 and not foe:HasEntityFlags(EntityFlag.FLAG_SLOW),
+            "Vanilla room-clear auto-flip must NOT fire active Flip invincibility/slow burst")
+    end,
 }

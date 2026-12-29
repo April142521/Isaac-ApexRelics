@@ -47,6 +47,7 @@ local gameStarted = false
 local inElementalReaction = false
 local reactionCount = 0
 local elementNodes = {}
+local naturalGridPoops = {}
 local ignoredReactionEntities = {}
 local lastReactionFrame = {}
 local surgeStates = {}
@@ -304,7 +305,13 @@ local function executeElementalReaction(player, slotKey, elemA, elemB, center, n
             end
             utils.ClearEnemyProjectiles(center, MAGMA_BULLET_RADIUS)
             if EffectVariant ~= nil then
-                spawnTaggedEffect(EffectVariant.FIRE_WAVE or EffectVariant.BLOOD_EXPLOSION, center, player, 25)
+                -- Use passive non-spawning VFX (never FIRE_WAVE, which emits live child FIRE_JETs on later frames).
+                local vfx = spawnTaggedEffect(EffectVariant.BLOOD_EXPLOSION or EffectVariant.POOF01, center, player, 25)
+                if vfx ~= nil and Color ~= nil then
+                    pcall(function()
+                        vfx.Color = Color(1.0, 0.45, 0.12, 0.95, 0.25, 0.08, 0)
+                    end)
+                end
             end
             if SoundEffect ~= nil and SoundEffect.SOUND_EXPLOSION_STRONG ~= nil then
                 utils.PlaySound(SoundEffect.SOUND_EXPLOSION_STRONG, 0.85, 1.0)
@@ -405,7 +412,7 @@ local function executeElementalReaction(player, slotKey, elemA, elemB, center, n
     grantReactionRewards(player, slotKey, now)
 end
 
-local function registerElementNode(nodeKey, rawElement, pos, now, player)
+local function registerElementNode(nodeKey, rawElement, pos, now, player, isNatural)
     if nodeKey == nil or rawElement == nil or pos == nil then
         return nil
     end
@@ -416,7 +423,8 @@ local function registerElementNode(nodeKey, rawElement, pos, now, player)
     end
 
     local element = rawElement
-    if element == "earth" and player ~= nil then
+    -- Never spend highTierCharges auto-promoting untouched natural room layout poops.
+    if element == "earth" and not isNatural and player ~= nil then
         local rData = getOrInitRelicData(player)
         if (rData.highTierCharges or 0) > 0 then
             rData.highTierCharges = rData.highTierCharges - 1
@@ -430,11 +438,46 @@ local function registerElementNode(nodeKey, rawElement, pos, now, player)
         key = nodeKey,
         element = element,
         pos = cloneVec(pos),
+        createdFrame = now,
         expireFrame = now + NODE_LIFETIME,
         reacted = false,
+        isNatural = isNatural == true,
     }
     elementNodes[nodeKey] = node
     return node
+end
+
+local function hasSameFrameEntityNodeNear(pos, radius, now)
+    if pos == nil then
+        return false
+    end
+    for key, node in pairs(elementNodes) do
+        if node ~= nil and node.createdFrame == now and not node.isNatural
+            and (key:sub(1, 3) == "ep:" or key:sub(1, 3) == "ef:")
+            and node.pos ~= nil and node.pos:Distance(pos) <= radius then
+            return true
+        end
+    end
+    return false
+end
+
+local function snapshotNaturalGridPoops()
+    naturalGridPoops = {}
+    local game = getGame()
+    local room = (game and type(game.GetRoom) == "function") and game:GetRoom() or nil
+    if room == nil or type(room.GetGridSize) ~= "function" or type(room.GetGridEntity) ~= "function" then
+        return
+    end
+    local gridPoopType = (GridEntityType ~= nil and GridEntityType.GRID_POOP) or 14
+    local gridSize = room:GetGridSize() or 0
+    for idx = 0, gridSize - 1 do
+        local grid = room:GetGridEntity(idx)
+        if grid ~= nil and type(grid.GetType) == "function" and grid:GetType() == gridPoopType then
+            if (grid.State or 0) < 1000 then
+                naturalGridPoops[idx] = true
+            end
+        end
+    end
 end
 
 local function scanRoomElements(player, now)
@@ -480,19 +523,22 @@ local function scanRoomElements(player, now)
             if grid ~= nil and type(grid.GetType) == "function" and grid:GetType() == gridPoopType then
                 local stateVal = grid.State or 0
                 if stateVal < 1000 then
-                    local variant = grid.Variant or (grid.Desc and grid.Desc.Variant) or 0
+                    local variant = (type(grid.GetVariant) == "function" and grid:GetVariant())
+                        or (grid.Desc and grid.Desc.Variant)
+                        or 0
                     local seed = (grid.Desc and grid.Desc.SpawnSeed) or idx
                     local elem = ElementalCesspool.ClassifyGridPoopVariant(variant)
                     local pos = grid.Position or (type(room.GetGridPosition) == "function" and room:GetGridPosition(idx))
                     if elem ~= nil and pos ~= nil then
-                        registerElementNode("gp:" .. tostring(idx) .. ":" .. tostring(seed), elem, pos, now, player)
+                        registerElementNode("gp:" .. tostring(idx) .. ":" .. tostring(seed), elem, pos, now, player, naturalGridPoops[idx] == true)
                     end
                 end
             end
         end
     end
 
-    -- 4. PoopSpellType slot-0 transition tracking
+    -- 4. PoopSpellType slot-0 transition tracking (strict mana drop blocks 0-mana Hold-swap exploit;
+    -- deduplicates against same-frame spawned ENTITY_POOP / ENTITY_EFFECT near player).
     if type(player.GetPoopSpell) == "function" then
         local slotKey = getSlotKey(player)
         local okSp, curSpell = pcall(player.GetPoopSpell, player, 0)
@@ -501,10 +547,12 @@ local function scanRoomElements(player, now)
             local prevSpell = prevSpellSlot0[slotKey]
             local lastMana = prevPoopMana[slotKey]
             if prevSpell ~= nil and prevSpell ~= 0 and curSpell ~= prevSpell
-                and (lastMana == nil or curMana <= lastMana) then
+                and lastMana ~= nil and curMana < lastMana
+                and player.Position ~= nil
+                and not hasSameFrameEntityNodeNear(player.Position, 96.0, now) then
                 local elem = ElementalCesspool.ClassifyPoopSpell(prevSpell)
-                if elem ~= nil and player.Position ~= nil then
-                    registerElementNode("sp:" .. slotKey .. ":" .. tostring(now) .. ":" .. tostring(prevSpell), elem, player.Position, now, player)
+                if elem ~= nil then
+                    registerElementNode("sp:" .. slotKey .. ":" .. tostring(now) .. ":" .. tostring(prevSpell), elem, player.Position, now, player, false)
                 end
             end
             prevSpellSlot0[slotKey] = curSpell
@@ -542,7 +590,9 @@ local function tryTriggerReaction(player, slotKey, now)
         local a = active[i]
         for j = i + 1, #active do
             local b = active[j]
-            if a.element ~= b.element and a.pos:Distance(b.pos) <= REACTION_RADIUS then
+            if not (a.isNatural and b.isNatural)
+                and a.element ~= b.element
+                and a.pos:Distance(b.pos) <= REACTION_RADIUS then
                 a.reacted = true
                 b.reacted = true
                 local mid = Vector((a.pos.X + b.pos.X) * 0.5, (a.pos.Y + b.pos.Y) * 0.5)
@@ -557,6 +607,7 @@ end
 local function resetRoomState()
     inElementalReaction = false
     elementNodes = {}
+    naturalGridPoops = {}
     ignoredReactionEntities = {}
     lastReactionFrame = {}
 end
@@ -570,7 +621,7 @@ function ElementalCesspool.ClassifyEntityPoopVariant(variant)
     local ep = EntityPoopVariant or {}
     if variant == (ep.FLAMING or 13) then
         return "fire"
-    elseif variant == (ep.STINKY or 14) then
+    elseif variant == (ep.STINKY or 14) or variant == (ep.BLACK or 15) then
         return "poison"
     elseif variant == (ep.HOLY or 16) then
         return "holy"
@@ -605,6 +656,7 @@ function ElementalCesspool.ClassifyEffectVariant(variant)
     elseif variant == EffectVariant.FART
         or variant == EffectVariant.FART_RING
         or variant == EffectVariant.FARTWAVE
+        or variant == EffectVariant.BROWN_CLOUD
         or variant == EffectVariant.SMOKE_CLOUD then
         return "poison"
     elseif variant == EffectVariant.HALLOWED_GROUND
@@ -669,6 +721,7 @@ end
 
 local function onPostNewRoom()
     resetRoomState()
+    snapshotNaturalGridPoops()
 end
 
 local function onPostEffectInit(_, effect)

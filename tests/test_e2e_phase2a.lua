@@ -597,7 +597,12 @@ return {
             "Expected combined in-place Damage " .. tostring(expected) .. ", got " .. tostring(res and res.Damage))
         assert(postCalls == 1, "Chained scaling must invoke later hook exactly once, got " .. tostring(postCalls))
         assert(approxEqual(seenAmount, expected), "Later callback must receive scaled Damage, got " .. tostring(seenAmount))
-        assert(seenExtra == sentinelExtra, "extraSource must survive intact across all 3 scaling hooks")
+        if T.GetProfile() == "repentance_plus" then
+            assert(seenExtra == sentinelExtra, "extraSource must survive intact across all 3 scaling hooks on Rep+")
+        else
+            -- Real REPENTOGON 1.0.12e main_ex.lua:1339 passes strictly 5 args and drops extraSource.
+            assert(seenExtra == nil, "1.0.12e profile mirrors main_ex.lua:1339 dropping extraSource")
+        end
 
         -- End-to-end TakeDamage checks HP deduction and cancellation
         local hpBefore = foe.HitPoints

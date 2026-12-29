@@ -166,7 +166,7 @@ local function sameEntity(a, b)
 end
 
 local function isBloodClot(entity)
-    if entity == nil then
+    if type(entity) ~= "table" and type(entity) ~= "userdata" then
         return false
     end
     local famType = (EntityType ~= nil and EntityType.ENTITY_FAMILIAR) or 3
@@ -253,7 +253,7 @@ local function ensureClotRegistered(clot, allowQuotaConsume)
         meta.ownerSlot = slotKey
     end
 
-    if allowQuotaConsume and not meta.royal then
+    if allowQuotaConsume and gameStarted and not continueRestorePending and not meta.royal then
         local rData = getOrInitRelicData(owner)
         if (rData.pendingRoyalGuards or 0) > 0 then
             rData.pendingRoyalGuards = rData.pendingRoyalGuards - 1
@@ -380,7 +380,8 @@ local function onFamiliarInit(_, familiar)
 end
 
 local function onFamiliarUpdate(_, familiar)
-    local meta = ensureClotRegistered(familiar, true)
+    -- Only register & grow armor on update (never consume pendingRoyalGuards on surviving Continue clots).
+    local meta = ensureClotRegistered(familiar, false)
     if meta == nil then
         return
     end
@@ -415,7 +416,8 @@ local function onPreFamiliarCollision(_, familiar, collider)
     if type(collider.Remove) == "function" then
         pcall(collider.Remove, collider)
     end
-    return false
+    -- Real Isaac/REPENTOGON: returning true ignores collision cleanly without physical knockback.
+    return true
 end
 
 local function onEntityTakeDmg(_, entity, amount)
@@ -437,7 +439,7 @@ local function onPostEntityRemove(_, entity)
     local cKey = getUtils().GetEntityKey(entity)
     local meta = clotMeta[cKey]
     clotMeta[cKey] = nil
-    if meta ~= nil and meta.royal and not roomTransitioning and gameStarted and meta.owner ~= nil then
+    if meta ~= nil and meta.royal and not meta.recalled and not roomTransitioning and gameStarted and meta.owner ~= nil then
         local rData = getOrInitRelicData(meta.owner)
         if (rData.savedRoyalCount or 0) > 0 then
             rData.savedRoyalCount = math.max(0, rData.savedRoyalCount - 1)
@@ -445,7 +447,13 @@ local function onPostEntityRemove(_, entity)
     end
 end
 
-local function onEvaluateFamiliarMultiplier(_, familiar, mult)
+local function onEvaluateFamiliarMultiplier(_, arg1, arg2, _arg3)
+    -- Guard REPENTOGON 1.0.12e main_ex.lua:1433 RunAdditiveFirstArgCallback bug where arg1 may be a number.
+    if type(arg1) == "number" then
+        return nil
+    end
+    local familiar = arg1
+    local mult = arg2
     if not isBloodClot(familiar) then
         return nil
     end
@@ -456,10 +464,11 @@ local function onEvaluateFamiliarMultiplier(_, familiar, mult)
 end
 
 local function onFamiliarFireProjectile(_, tear)
-    if tear == nil or tear.SpawnerEntity == nil then
+    if tear == nil then
         return
     end
-    if not CrimsonBrood.IsRoyalGuard(tear.SpawnerEntity) then
+    local sourceFam = tear.SpawnerEntity or tear.Parent
+    if sourceFam == nil or not CrimsonBrood.IsRoyalGuard(sourceFam) then
         return
     end
     local utils = getUtils()
@@ -487,12 +496,23 @@ local function onUseSumptorium(_, itemId, _rng, player)
 
     local now = getFrameCount()
     local slotKey = getSlotKey(player)
-    local liveCount = #getOwnedClots(player)
+    local ownedClots = getOwnedClots(player)
+    local liveCount = #ownedClots
     local peak = recentClotPeak[slotKey]
     local recentCount = (peak ~= nil and now <= (peak.frame or -999) + RECENT_PEAK_WINDOW) and (peak.count or 0) or 0
     local recalled = math.max(liveCount, recentCount)
     if recalled <= 0 then
         return nil
+    end
+
+    -- Mark currently recalled clots so async MC_POST_ENTITY_REMOVE never decrements newly summoned savedRoyalCount.
+    local utils = getUtils()
+    for i = 1, #ownedClots do
+        local m = clotMeta[utils.GetEntityKey(ownedClots[i])]
+        if m ~= nil then
+            m.recalled = true
+            m.royal = false
+        end
     end
 
     recentClotPeak[slotKey] = { count = 0, frame = now }
@@ -565,7 +585,7 @@ local function onPostFireTear(_, tear)
 end
 
 local function onPostTearDeath(_, tear)
-    if tear == nil or type(tear.GetData) ~= "function" then
+    if roomTransitioning or tear == nil or type(tear.GetData) ~= "function" then
         return
     end
     local okD, d = pcall(tear.GetData, tear)
@@ -610,6 +630,7 @@ local function onPostPeffectUpdate(_, player)
 
     if continueRestorePending then
         restoreRoyalGuardsAfterContinue(player)
+        continueRestorePending = false
     end
 
     -- Track short 5f peak of owned clots for Sumptorium recall resilience
@@ -713,7 +734,12 @@ function CrimsonBrood.Init(mod, ctx)
     modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg, EntityType.ENTITY_FAMILIAR)
     modRef:AddCallback(ModCallbacks.MC_POST_ENTITY_REMOVE, onPostEntityRemove, EntityType.ENTITY_FAMILIAR)
     if hasCallback("MC_EVALUATE_FAMILIAR_MULTIPLIER") then
-        modRef:AddCallback(ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER, onEvaluateFamiliarMultiplier, bloodBaby)
+        -- Register EARLY so on REPENTOGON 1.0.12e (main_ex.lua:1433) this runs before DEFAULT callbacks overwrite arg1.
+        if type(modRef.AddPriorityCallback) == "function" and CallbackPriority ~= nil and CallbackPriority.EARLY ~= nil then
+            modRef:AddPriorityCallback(ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER, CallbackPriority.EARLY, onEvaluateFamiliarMultiplier, bloodBaby)
+        else
+            modRef:AddCallback(ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER, onEvaluateFamiliarMultiplier, bloodBaby)
+        end
     end
     if hasCallback("MC_POST_FAMILIAR_FIRE_PROJECTILE") then
         modRef:AddCallback(ModCallbacks.MC_POST_FAMILIAR_FIRE_PROJECTILE, onFamiliarFireProjectile, bloodBaby)

@@ -22,8 +22,9 @@ local MAX_DECAYING_SCALING_HALVES = 10
 local BASE_SHOCKWAVE_RADIUS = 75.0
 local SHOCKWAVE_RADIUS_PER_DECAYING = 10.0
 local SHOCKWAVE_BULLET_RATIO = 0.85
-local SHOCKWAVE_COOLDOWN = 18
+local SHOCKWAVE_COOLDOWN = 48
 local EXTENDED_IFRAMES = 45
+local CLOSE_MELEE_FALLBACK_RADIUS = 54.0
 
 local SPEED_PER_DECAYING_HALF = 0.04
 local MAX_DECAYING_SPEED_BONUS = 0.40
@@ -48,6 +49,7 @@ local gameStarted = false
 local inShockwave = false
 local lastDecayingCount = {}
 local lastShockwaveFrame = {}
+local preCollisionVulnerable = {}
 local enemyDamageAccum = {}
 local lastEnemyDropFrame = {}
 
@@ -332,9 +334,53 @@ local function processBossHeartShake(entity, amount, source, extraSource)
     enemyDamageAccum[eKey] = accum
 end
 
+local function isPlayerAlreadyInvulnerable(player)
+    if player == nil then
+        return true
+    end
+    if type(player.IsInvincible) == "function" then
+        local okInv, inv = pcall(player.IsInvincible, player)
+        if okInv and inv == true then
+            return true
+        end
+    end
+    if type(player.GetDamageCooldown) == "function" then
+        local okCd, cd = pcall(player.GetDamageCooldown, player)
+        if okCd and isFinite(cd) and cd > 0 then
+            return true
+        end
+    end
+    return false
+end
+
+local function hasActivePlayerKnife(player)
+    if player == nil or Isaac == nil or type(Isaac.FindByType) ~= "function" then
+        return false
+    end
+    local utils = getUtils()
+    local pKey = utils.GetEntityKey(player)
+    local knifeType = (EntityType ~= nil and EntityType.ENTITY_KNIFE) or 8
+    local knives = Isaac.FindByType(knifeType) or {}
+    for i = 1, #knives do
+        local k = knives[i]
+        if k ~= nil and (type(k.Exists) ~= "function" or k:Exists()) then
+            local owner = utils.ResolveOwnerPlayer(k)
+            if owner ~= nil and utils.GetEntityKey(owner) == pKey then
+                local swinging = (type(k.GetIsSwinging) == "function" and k:GetIsSwinging() == true)
+                local flying = (type(k.IsFlying) == "function" and k:IsFlying() == true)
+                if swinging or flying then
+                    return true
+                end
+            end
+        end
+    end
+    return false
+end
+
 local function resetRoomState()
     inShockwave = false
     lastShockwaveFrame = {}
+    preCollisionVulnerable = {}
     enemyDamageAccum = {}
     lastEnemyDropFrame = {}
 end
@@ -391,8 +437,35 @@ local function onPrePlayerCollision(_, player, collider)
     if not utils.IsHostileEnemy(collider) then
         return nil
     end
-    triggerHeartbreakShockwave(player, utils.GetEntityKey(collider))
+    -- NEVER grant i-frames in MC_PRE_PLAYER_COLLISION (would pre-empt vanilla contact/hug damage);
+    -- only record whether the player was vulnerable before contact for MC_POST_PLAYER_COLLISION.
+    preCollisionVulnerable[utils.GetEntityKey(player)] = {
+        frame = getFrameCount(),
+        vulnerable = not isPlayerAlreadyInvulnerable(player),
+    }
     return nil
+end
+
+local function onPostPlayerCollision(_, player, collider)
+    if inShockwave or not hasArdour(player) then
+        return
+    end
+    local utils = getUtils()
+    if not utils.IsHostileEnemy(collider) then
+        return
+    end
+    local pKey = utils.GetEntityKey(player)
+    local snap = preCollisionVulnerable[pKey]
+    preCollisionVulnerable[pKey] = nil
+    local wasVulnerable = false
+    if snap ~= nil and snap.frame == getFrameCount() then
+        wasVulnerable = (snap.vulnerable == true)
+    else
+        wasVulnerable = not isPlayerAlreadyInvulnerable(player)
+    end
+    if wasVulnerable then
+        triggerHeartbreakShockwave(player, utils.GetEntityKey(collider))
+    end
 end
 
 local function onEntityTakeDmg(_, entity, amount, damageFlags, source, _countdown, extraSource)
@@ -424,9 +497,9 @@ local function onEntityTakeDmg(_, entity, amount, damageFlags, source, _countdow
         and type(damageFlags) == "number"
         and (damageFlags & DamageFlag.DAMAGE_SPAWN_TEMP_HEART) ~= 0)
     local isCloseMelee = false
-    if not isTempHeartHug and not isNonMeleeFlag(damageFlags) then
-        local reach = ArdoursEmbrace.GetHugReach(ArdoursEmbrace.GetDecayingHalfHearts(player))
-        if player.Position ~= nil and entity.Position ~= nil and player.Position:Distance(entity.Position) <= reach then
+    if not isTempHeartHug and not isNonMeleeFlag(damageFlags) and not hasActivePlayerKnife(player) then
+        if player.Position ~= nil and entity.Position ~= nil
+            and player.Position:Distance(entity.Position) <= CLOSE_MELEE_FALLBACK_RADIUS then
             isCloseMelee = true
         end
     end
@@ -502,6 +575,9 @@ local function unregisterCallbacks(mod)
     mod:RemoveCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     mod:RemoveCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, onPrePlayerCollision)
+    if hasCallback("MC_POST_PLAYER_COLLISION") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_PLAYER_COLLISION, onPostPlayerCollision)
+    end
     mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
     if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
         mod:RemoveCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onPostEntityTakeDmg)
@@ -534,6 +610,9 @@ function ArdoursEmbrace.Init(mod, ctx)
     modRef:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     modRef:AddCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, onPrePlayerCollision)
+    if hasCallback("MC_POST_PLAYER_COLLISION") then
+        modRef:AddCallback(ModCallbacks.MC_POST_PLAYER_COLLISION, onPostPlayerCollision)
+    end
     modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
     if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
         modRef:AddCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onPostEntityTakeDmg)

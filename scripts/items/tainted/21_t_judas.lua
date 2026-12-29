@@ -15,7 +15,8 @@ local NightfallVerdict = {
 
 local DEFAULT_DARK_ARTS_MAX_CHARGE = 180
 local MAX_DASH_DURATION = 32
-local POST_DASH_GRACE_FRAMES = 25
+local POST_DASH_GRACE_FRAMES = 45
+local SHATTER_GRACE_FRAMES = 8
 local WAYPOINT_INTERVAL = 3
 local ABSORB_DETECT_RADIUS = 72.0
 local KILL_DETECT_RADIUS = 160.0
@@ -166,8 +167,8 @@ end
 
 local function resolveDarkArtsMaxCharge(player, slot)
     local darkArtsId = (CollectibleType ~= nil and CollectibleType.COLLECTIBLE_DARK_ARTS) or 705
-    if player ~= nil and type(player.GetMaxCharge) == "function" then
-        local okMax, mc = pcall(player.GetMaxCharge, player, slot)
+    if player ~= nil and type(player.GetActiveMaxCharge) == "function" then
+        local okMax, mc = pcall(player.GetActiveMaxCharge, player, slot)
         if okMax and isFinite(mc) and mc > 0 then
             return math.floor(mc)
         end
@@ -245,8 +246,15 @@ local function addShadowBuff(player, slotKey, gain, now)
     refreshDamageCache(player)
 end
 
-local function applyIncrementalRefund(dash)
+local function applyIncrementalRefund(dash, now)
     if dash == nil or dash.player == nil then
+        return
+    end
+    -- Defer refunds earned on the exact MC_USE_ITEM frame until the next tick,
+    -- after vanilla Dark Arts has finished discharging the active slot to 0.
+    local frame = now or getFrameCount()
+    if frame <= (dash.startFrame or -1) then
+        dash.pendingRefund = true
         return
     end
     local player = dash.player
@@ -255,6 +263,7 @@ local function applyIncrementalRefund(dash)
     end
     local ratio = NightfallVerdict.ComputeRefundRatio(dash.kills, dash.shots)
     if ratio <= 0 then
+        dash.pendingRefund = false
         return
     end
     local maxCharge = dash.maxCharge or DEFAULT_DARK_ARTS_MAX_CHARGE
@@ -262,6 +271,7 @@ local function applyIncrementalRefund(dash)
     local already = dash.refundedCharge or 0
     local delta = targetRefund - already
     if delta <= 0 then
+        dash.pendingRefund = false
         return
     end
 
@@ -272,9 +282,11 @@ local function applyIncrementalRefund(dash)
         local nextCharge = math.min(maxCharge, curCharge + delta)
         pcall(player.SetActiveCharge, player, nextCharge, slot)
         dash.refundedCharge = targetRefund
+        dash.pendingRefund = false
     elseif type(player.AddActiveCharge) == "function" then
         pcall(player.AddActiveCharge, player, delta, slot, true, false, true)
         dash.refundedCharge = targetRefund
+        dash.pendingRefund = false
     end
 end
 
@@ -417,6 +429,7 @@ local function finalizeDashToEcho(dash, now)
     end
     dash.dashing = false
     dash.echoScheduled = true
+    dash.shatterGraceUntil = now + SHATTER_GRACE_FRAMES
     dash.graceUntil = now + POST_DASH_GRACE_FRAMES
     if dash.player ~= nil and dash.player.Position ~= nil then
         local lastWp = dash.waypoints[#dash.waypoints]
@@ -493,10 +506,12 @@ local function onUseDarkArts(_, itemId, _rng, player, _useFlags, activeSlot)
         dashing = true,
         seenActiveEffect = isDarkArtsEffectActive(player),
         echoScheduled = false,
+        shatterGraceUntil = now + MAX_DASH_DURATION + SHATTER_GRACE_FRAMES,
         graceUntil = now + MAX_DASH_DURATION + POST_DASH_GRACE_FRAMES,
         kills = 0,
         shots = 0,
         refundedCharge = 0,
+        pendingRefund = false,
         waypoints = { cloneVec(player.Position) },
     }
     return nil
@@ -526,7 +541,7 @@ local function onPostNpcDeath(_, npc)
             if nearPlayer or nearPath then
                 countedKills[nKey] = true
                 dash.kills = (dash.kills or 0) + 1
-                applyIncrementalRefund(dash)
+                applyIncrementalRefund(dash, now)
                 addShadowBuff(dash.player, slotKey, BUFF_PER_KILL, now)
                 return
             end
@@ -535,11 +550,19 @@ local function onPostNpcDeath(_, npc)
 end
 
 local function onPostEntityRemove(_, entity)
-    if entity == nil then
+    if inShadowSlash or entity == nil then
         return
     end
     local projType = (EntityType ~= nil and EntityType.ENTITY_PROJECTILE) or 9
     if entity.Type ~= projType then
+        return
+    end
+    if EntityFlag ~= nil and EntityFlag.FLAG_FRIENDLY ~= nil
+        and type(entity.HasEntityFlags) == "function" and entity:HasEntityFlags(EntityFlag.FLAG_FRIENDLY) then
+        return
+    end
+    if ProjectileFlags ~= nil and ProjectileFlags.CANT_HIT_PLAYER ~= nil
+        and type(entity.HasProjectileFlags) == "function" and entity:HasProjectileFlags(ProjectileFlags.CANT_HIT_PLAYER) then
         return
     end
     local utils = getUtils()
@@ -550,7 +573,8 @@ local function onPostEntityRemove(_, entity)
 
     local now = getFrameCount()
     for slotKey, dash in pairs(activeDashes) do
-        if dash ~= nil and dash.dashing and dash.player ~= nil then
+        local inWindow = dash ~= nil and (dash.dashing or now <= (dash.shatterGraceUntil or -1))
+        if inWindow and dash.player ~= nil then
             local nearPlayer = entity.Position ~= nil and dash.player.Position ~= nil
                 and entity.Position:Distance(dash.player.Position) <= ABSORB_DETECT_RADIUS
             local nearPath = entity.Position ~= nil
@@ -558,7 +582,7 @@ local function onPostEntityRemove(_, entity)
             if nearPlayer or nearPath then
                 countedShots[pKey] = true
                 dash.shots = (dash.shots or 0) + 1
-                applyIncrementalRefund(dash)
+                applyIncrementalRefund(dash, now)
                 addShadowBuff(dash.player, slotKey, BUFF_PER_SHOT, now)
                 return
             end
@@ -576,6 +600,9 @@ local function onPostPeffectUpdate(_, player)
     local dash = activeDashes[slotKey]
     if dash ~= nil then
         dash.player = player
+        if dash.pendingRefund and now > (dash.startFrame or -1) then
+            applyIncrementalRefund(dash, now)
+        end
         if dash.dashing then
             local effActive = isDarkArtsEffectActive(player)
             if effActive then
@@ -670,13 +697,17 @@ local function onPostRender()
     if spr == nil then
         return
     end
+    if Isaac == nil or type(Isaac.WorldToScreen) ~= "function" then
+        return
+    end
     local frame = getFrameCount() % 12
     spr:SetFrame("Particle", frame)
     for i = 1, #pendingEchoes do
         local wps = pendingEchoes[i].waypoints
         for j = 1, #wps do
-            local screenPos = utils.GetScreenRenderPos(room, wps[j], Vector(0, 0))
-            if screenPos ~= nil then
+            -- In MC_POST_RENDER there is no entity renderOffset; WorldToScreen already maps to screen space.
+            local okPos, screenPos = pcall(Isaac.WorldToScreen, wps[j])
+            if okPos and screenPos ~= nil then
                 pcall(spr.Render, spr, screenPos)
             end
         end

@@ -513,7 +513,7 @@ return {
         local seen = {}
         mod:AddCallback(ModCallbacks.MC_POST_EFFECT_INIT, function(_, eff) seen.eff = eff end)
         mod:AddCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, function(_, pl, col) seen.pcol = { pl, col } end)
-        mod:AddCallback(ModCallbacks.MC_PRE_FAMILIAR_COLLISION, function(_, fam, col) seen.fcol = { fam, col }; return false end)
+        mod:AddCallback(ModCallbacks.MC_PRE_FAMILIAR_COLLISION, function(_, fam, col) seen.fcol = { fam, col }; return true end)
         mod:AddCallback(ModCallbacks.MC_FAMILIAR_UPDATE, function(_, fam) seen.fupd = fam end)
 
         local eff = T.SpawnEffect(EffectVariant.CREEP_LIQUID_POOP, Vector(300, 260), p)
@@ -527,6 +527,8 @@ return {
         T.TriggerFamiliarUpdate(clot)
         assert(seen.fupd == clot)
         local proj = T.SpawnProjectile(Vector(300, 280), Vector(1, 0), enemy)
-        assert(T.TriggerFamiliarCollision(clot, proj, false) == false and seen.fcol[1] == clot)
+        assert(T.TriggerFamiliarCollision(clot, proj, false) == true and seen.fcol[1] == clot)
+        assert(p.GetMaxCharge == nil and type(p.GetActiveMaxCharge) == "function",
+            "Mock must expose real REPENTOGON GetActiveMaxCharge, not fictional GetMaxCharge")
     end,
 }

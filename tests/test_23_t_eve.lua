@@ -58,7 +58,7 @@ return {
 
         local proj1 = T.SpawnProjectile(Vector(300, 280), Vector(-4, 0), nil)
         local colRes1 = T.TriggerFamiliarCollision(clot, proj1, false)
-        assert(colRes1 == false, "Tier 2+ armored clot must block enemy projectile")
+        assert(colRes1 == true, "Tier 2+ armored clot must return true to cleanly ignore enemy projectile without knockback")
         assert(not proj1:Exists() and proj1._dieCalls == 0, "Blocked projectile must be deleted via Remove()")
 
         -- Immediate second shot while ward is on cooldown passes through
@@ -215,5 +215,40 @@ return {
         assert(Brood.GetClotArmorTier(nClot) == 0 and nClot.MaxHitPoints == 15)
         local slot = SaveManager.GetRunState().players[SaveManager.GetPlayerSlotKey(nonHolder)]
         assert(slot == nil or slot.relicData == nil or slot.relicData.t_eve == nil)
+    end,
+
+    test_1_0_12e_multiplier_arg1_number_safety_async_recall_and_continue_quota_guard = function()
+        local Brood, Registry, SaveManager = setupModule()
+        local def = Registry.GetByKey("t_eve")
+        local player = T.CreatePlayer(PlayerType.PLAYER_EVE_B, { hearts = 6, maxHearts = 6, damage = 4.0 })
+        player:AddCollectible(def.itemId, 0, true)
+
+        -- (1) REPENTOGON 1.0.12e main_ex.lua:1433 RunAdditiveFirstArgCallback can pass a number as arg 1 -> MUST NOT crash!
+        local okCall, res = pcall(T.FireCallback, ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER, FamiliarVariant.BLOOD_BABY, 1.35, 1.0, player)
+        assert(okCall == true, "MC_EVALUATE_FAMILIAR_MULTIPLIER must not crash when arg 1 is a number on 1.0.12e: " .. tostring(res))
+
+        -- (2) Async Sumptorium recall: old Royal Guards removed AFTER a new Royal Guard spawns must NOT decrement new savedRoyalCount!
+        local rData = SaveManager.GetRelicData(player, "t_eve")
+        rData.pendingRoyalGuards = 2
+        local oldRoyal = T.SpawnFamiliar(FamiliarVariant.BLOOD_BABY, 0, Vector(290, 280), player, { maxHp = 15, hp = 15 })
+        assert(Brood.IsRoyalGuard(oldRoyal) and rData.savedRoyalCount == 1)
+
+        player:UseActiveItem(CollectibleType.COLLECTIBLE_SUMPTORIUM, 0, ActiveSlot.SLOT_POCKET)
+        -- New Royal Guard spawns BEFORE old recalled Royal Guard finishes flying back & removing!
+        local newRoyal = T.SpawnFamiliar(FamiliarVariant.BLOOD_BABY, 0, Vector(310, 280), player, { maxHp = 15, hp = 15 })
+        assert(Brood.IsRoyalGuard(newRoyal) and rData.savedRoyalCount == 1)
+        oldRoyal:Remove() -- async recall completion
+        assert(rData.savedRoyalCount == 1,
+            "Async removal of recalled old Royal Guard must NOT decrement newly spawned savedRoyalCount, got " .. tostring(rData.savedRoyalCount))
+
+        -- (3) Save & Continue: MC_FAMILIAR_UPDATE firing before MC_POST_PEFFECT_UPDATE must NOT consume pendingRoyalGuards on surviving normal clots!
+        rData.pendingRoyalGuards = 2
+        rData.savedRoyalCount = 0
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        local survivingNormal = T.SpawnFamiliar(FamiliarVariant.BLOOD_BABY, 0, Vector(300, 280), player, { maxHp = 15, hp = 15 })
+        T.TriggerFamiliarUpdate(survivingNormal)
+        assert(SaveManager.GetRelicData(player, "t_eve").pendingRoyalGuards == 2,
+            "Surviving clots updated on Continue frame 1 must NOT consume pendingRoyalGuards quota")
     end,
 }

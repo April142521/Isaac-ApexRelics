@@ -45,9 +45,25 @@ local lastProjectedPeer = {}
 local formTearFlags = {}
 local lastActiveForm = {}
 local lastFlipFrame = {}
+local pendingActiveFlip = {}
 local flipInheritState = {}
 local countedKillKeys = {}
 local fallbackRelicData = {}
+
+local function cloneTearFlags(flags)
+    if flags == nil then
+        return nil
+    end
+    if type(flags) == "userdata" and type(_G.BitSet128) == "function" then
+        local ok, copy = pcall(function()
+            return _G.BitSet128(flags.l, flags.h)
+        end)
+        if ok and copy ~= nil then
+            return copy
+        end
+    end
+    return flags
+end
 
 local function isFinite(n)
     return type(n) == "number" and n == n and n ~= math.huge and n ~= -math.huge
@@ -229,6 +245,19 @@ local function getInactiveRawStats(player, slotKey, otherFormKey)
         return liveSnap.damage, liveSnap.tps
     end
 
+    -- Check persisted pre-projection snapshot BEFORE falling back to live otherForm.Damage/MaxFireDelay
+    -- so Save & Continue with a real non-nil GetFlippedForm() never compounds already-projected +35% stats.
+    local persisted = readPersistedFormSnapshot(player, otherFormKey)
+    if type(persisted) == "table" and (isFinite(persisted.damage) or isFinite(persisted.tps)) then
+        local rawDmg = (liveSnap ~= nil and isFinite(liveSnap.damage))
+            and liveSnap.damage
+            or (isFinite(persisted.damage) and math.max(0, persisted.damage) or 0)
+        local rawTps = (liveSnap ~= nil and isFinite(liveSnap.tps))
+            and liveSnap.tps
+            or (isFinite(persisted.tps) and math.max(0, persisted.tps) or 0)
+        return rawDmg, rawTps
+    end
+
     local otherForm = getFlippedForm(player)
     if otherForm ~= nil then
         local otherEntKey = getUtils().GetEntityKey(otherForm)
@@ -239,13 +268,6 @@ local function getInactiveRawStats(player, slotKey, otherFormKey)
         local rawTps = (liveSnap ~= nil and isFinite(liveSnap.tps))
             and liveSnap.tps
             or math.max(0, delayToTps(otherForm.MaxFireDelay) - (otherApplied.tps or 0))
-        return rawDmg, rawTps
-    end
-
-    local persisted = readPersistedFormSnapshot(player, otherFormKey)
-    if type(persisted) == "table" then
-        local rawDmg = isFinite(persisted.damage) and math.max(0, persisted.damage) or 0
-        local rawTps = isFinite(persisted.tps) and math.max(0, persisted.tps) or 0
         return rawDmg, rawTps
     end
 
@@ -288,7 +310,7 @@ local function triggerFlipBurst(sourcePlayer, newFormPlayer, slotKey, prevFlags,
 
     if prevFlags ~= nil then
         flipInheritState[slotKey] = {
-            flags = prevFlags,
+            flags = cloneTearFlags(prevFlags),
             expireFrame = now + FLIP_INHERIT_DURATION,
         }
     end
@@ -329,6 +351,7 @@ local function resetSessionState(clearFallback)
     formTearFlags = {}
     lastActiveForm = {}
     lastFlipFrame = {}
+    pendingActiveFlip = {}
     flipInheritState = {}
     countedKillKeys = {}
     if clearFallback then
@@ -390,11 +413,13 @@ local function onUseFlip(_, itemId, _rng, player)
     local okFlags, curFlags = pcall(function()
         return player.TearFlags
     end)
-    local prevFlags = (okFlags and curFlags ~= nil) and curFlags
+    local prevFlags = (okFlags and curFlags ~= nil) and cloneTearFlags(curFlags)
         or (formTearFlags[slotKey] and formTearFlags[slotKey][curForm])
         or nil
 
-    triggerFlipBurst(player, otherForm, slotKey, prevFlags, getFrameCount())
+    local now = getFrameCount()
+    pendingActiveFlip[slotKey] = { expireFrame = now + 15 }
+    triggerFlipBurst(player, otherForm, slotKey, prevFlags, now)
     return nil
 end
 
@@ -477,20 +502,25 @@ local function onPostPeffectUpdate(_, player)
     local curForm = getFormKey(player)
     local otherFormKey = getOtherFormKey(curForm)
 
-    -- Track runtime TearFlags per form (never persisted to SaveManager JSON)
+    -- Track runtime TearFlags per form as value-cloned copies (never persisted to SaveManager JSON)
     local okFlags, tFlags = pcall(function()
         return player.TearFlags
     end)
     if okFlags and tFlags ~= nil then
         formTearFlags[slotKey] = formTearFlags[slotKey] or {}
-        formTearFlags[slotKey][curForm] = tFlags
+        formTearFlags[slotKey][curForm] = cloneTearFlags(tFlags)
     end
 
-    -- Detect Flip form transition if MC_USE_ITEM fired before entity swap
+    -- Apply active-Flip landing i-frames only when an active Flip is pending (ignore vanilla room-clear auto-flips).
     local prevForm = lastActiveForm[slotKey]
     if prevForm ~= nil and prevForm ~= curForm then
-        local prevFlags = formTearFlags[slotKey] and formTearFlags[slotKey][prevForm] or nil
-        triggerFlipBurst(nil, player, slotKey, prevFlags, now)
+        local pending = pendingActiveFlip[slotKey]
+        if pending ~= nil and now <= (pending.expireFrame or -1) then
+            pendingActiveFlip[slotKey] = nil
+            if type(player.SetMinDamageCooldown) == "function" then
+                pcall(player.SetMinDamageCooldown, player, FLIP_IFRAMES)
+            end
+        end
     end
     lastActiveForm[slotKey] = curForm
 
