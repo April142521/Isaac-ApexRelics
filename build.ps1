@@ -12,7 +12,7 @@ $ModRoot = $PSScriptRoot
 $DistRoot = Join-Path $ModRoot 'dist'
 $StageDir = Join-Path $DistRoot 'ApexRelics'
 $ArchivesDir = Join-Path (Split-Path -Parent $ModRoot) 'archives'
-$ZipPath = Join-Path $ArchivesDir 'ApexRelics-v0.2.0-phase2a.zip'
+$ZipPath = Join-Path $ArchivesDir 'ApexRelics-v0.3.0-normal-complete.zip'
 
 $RuntimeItems = @(
     'metadata.xml',
@@ -92,6 +92,7 @@ $RequiredEntries = New-Object 'System.Collections.Generic.List[string]'
     'ApexRelics/content/giantbook.xml',
     'ApexRelics/content/sounds.xml',
     'ApexRelics/scripts/core/altar_manager.lua',
+    'ApexRelics/scripts/core/base_stats.lua',
     'ApexRelics/scripts/core/compat.lua',
     'ApexRelics/scripts/core/eid_integration.lua',
     'ApexRelics/scripts/core/mcm_config.lua',
@@ -109,7 +110,14 @@ $RequiredEntries = New-Object 'System.Collections.Generic.List[string]'
     'ApexRelics/scripts/items/normal/07_samson.lua',
     'ApexRelics/scripts/items/normal/08_azazel.lua',
     'ApexRelics/scripts/items/normal/09_lazarus.lua',
+    'ApexRelics/scripts/items/normal/10_eden.lua',
     'ApexRelics/scripts/items/normal/11_lost.lua',
+    'ApexRelics/scripts/items/normal/12_lilith.lua',
+    'ApexRelics/scripts/items/normal/13_keeper.lua',
+    'ApexRelics/scripts/items/normal/14_apollyon.lua',
+    'ApexRelics/scripts/items/normal/15_forgotten.lua',
+    'ApexRelics/scripts/items/normal/16_bethany.lua',
+    'ApexRelics/scripts/items/normal/17_jacob_esau.lua',
     'ApexRelics/scripts/items/tainted/18_t_isaac.lua',
     'ApexRelics/scripts/items/tainted/20_t_cain.lua',
     'ApexRelics/scripts/items/tainted/28_t_lost.lua',

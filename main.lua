@@ -1,6 +1,6 @@
 -- Apex Relics mod entrypoint: REPENTOGON guard, ordered core init, and dynamic item bootstrap.
 
-local VERSION = "0.2.0"
+local VERSION = "0.3.0"
 local ALTAR_PAY_SFX = "ApexAltarPaySfx"
 
 -- Append one module path per relic here (e.g., "scripts.items.normal.01_isaac").
@@ -14,7 +14,14 @@ local ITEM_MODULES = {
     "scripts.items.normal.07_samson",
     "scripts.items.normal.08_azazel",
     "scripts.items.normal.09_lazarus",
+    "scripts.items.normal.10_eden",
     "scripts.items.normal.11_lost",
+    "scripts.items.normal.12_lilith",
+    "scripts.items.normal.13_keeper",
+    "scripts.items.normal.14_apollyon",
+    "scripts.items.normal.15_forgotten",
+    "scripts.items.normal.16_bethany",
+    "scripts.items.normal.17_jacob_esau",
     "scripts.items.tainted.18_t_isaac",
     "scripts.items.tainted.20_t_cain",
     "scripts.items.tainted.28_t_lost",

@@ -83,7 +83,7 @@ def validate(skip_assets: bool) -> list[str]:
         expected_meta = {
             "name": "Apex Relics",
             "directory": "ApexRelics",
-            "version": "0.2.0",
+            "version": "0.3.0",
             "visibility": "Private",
         }
         for key, expected_val in expected_meta.items():
