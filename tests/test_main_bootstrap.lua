@@ -30,7 +30,14 @@ local CORE_MODULES = {
     "scripts.items.normal.16_bethany",
     "scripts.items.normal.17_jacob_esau",
     "scripts.items.tainted.18_t_isaac",
+    "scripts.items.tainted.19_t_magdalene",
     "scripts.items.tainted.20_t_cain",
+    "scripts.items.tainted.21_t_judas",
+    "scripts.items.tainted.22_t_bluebaby",
+    "scripts.items.tainted.23_t_eve",
+    "scripts.items.tainted.24_t_samson",
+    "scripts.items.tainted.25_t_azazel",
+    "scripts.items.tainted.26_t_lazarus",
     "scripts.items.tainted.28_t_lost",
 }
 
@@ -135,7 +142,7 @@ local function assertMissingRepentogonPath(repentogonVal)
     assert(ok, "Expected main.lua to load without throwing when REPENTOGON=" .. tostring(repentogonVal) .. ": " .. tostring(err))
     assert(ApexRelics ~= nil, "Expected global ApexRelics namespace")
     assert(ApexRelics.Mod ~= nil, "Expected ApexRelics.Mod")
-    assert(ApexRelics.Version == "0.3.0", "Expected ApexRelics.Version == '0.3.0'")
+    assert(ApexRelics.Version == "0.4.0", "Expected ApexRelics.Version == '0.4.0'")
     assert(ApexRelics.RepentogonLoaded == false, "Expected ApexRelics.RepentogonLoaded == false")
     assert(ApexRelics.Ctx == nil, "Expected ApexRelics.Ctx == nil without REPENTOGON")
 
@@ -254,7 +261,7 @@ return {
 
         assert(ApexRelics ~= nil, "Expected global ApexRelics")
         assert(ApexRelics.Mod ~= nil, "Expected ApexRelics.Mod")
-        assert(ApexRelics.Version == "0.3.0", "Expected ApexRelics.Version == '0.3.0'")
+        assert(ApexRelics.Version == "0.4.0", "Expected ApexRelics.Version == '0.4.0'")
         assert(ApexRelics.RepentogonLoaded == true, "Expected ApexRelics.RepentogonLoaded == true")
         assert(type(ApexRelics.Ctx) == "table", "Expected ApexRelics.Ctx table")
         assert(ApexRelics.Ctx.Compat == require("scripts.core.compat"), "Expected Ctx.Compat")

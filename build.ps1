@@ -12,7 +12,7 @@ $ModRoot = $PSScriptRoot
 $DistRoot = Join-Path $ModRoot 'dist'
 $StageDir = Join-Path $DistRoot 'ApexRelics'
 $ArchivesDir = Join-Path (Split-Path -Parent $ModRoot) 'archives'
-$ZipPath = Join-Path $ArchivesDir 'ApexRelics-v0.3.0-normal-complete.zip'
+$ZipPath = Join-Path $ArchivesDir 'ApexRelics-v0.4.0-phase3a.zip'
 
 $RuntimeItems = @(
     'metadata.xml',
@@ -119,7 +119,14 @@ $RequiredEntries = New-Object 'System.Collections.Generic.List[string]'
     'ApexRelics/scripts/items/normal/16_bethany.lua',
     'ApexRelics/scripts/items/normal/17_jacob_esau.lua',
     'ApexRelics/scripts/items/tainted/18_t_isaac.lua',
+    'ApexRelics/scripts/items/tainted/19_t_magdalene.lua',
     'ApexRelics/scripts/items/tainted/20_t_cain.lua',
+    'ApexRelics/scripts/items/tainted/21_t_judas.lua',
+    'ApexRelics/scripts/items/tainted/22_t_bluebaby.lua',
+    'ApexRelics/scripts/items/tainted/23_t_eve.lua',
+    'ApexRelics/scripts/items/tainted/24_t_samson.lua',
+    'ApexRelics/scripts/items/tainted/25_t_azazel.lua',
+    'ApexRelics/scripts/items/tainted/26_t_lazarus.lua',
     'ApexRelics/scripts/items/tainted/28_t_lost.lua',
     'ApexRelics/resources/gfx/effects/apex_altar_base.anm2',
     'ApexRelics/resources/gfx/effects/apex_altar_base.png',
