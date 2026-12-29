@@ -195,6 +195,8 @@ return {
         T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
         local rData2 = Save2.GetRelicData(restored, "apollyon")
+        assert(rData2.voidCount == 2, "Apollyon voidCount must persist across Save & Continue")
+        assert(#rData2.absorbedActives == 2, "Apollyon absorbedActives must persist across Save & Continue")
         -- Curated Crack the Sky pulse must NOT double-stack CRACK_THE_SKY vanilla damage + TakeDamage
         local cMod, _, cReg = setupApollyon(nil)
         T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_CRACK_THE_SKY, { Name = "Crack the Sky", Type = ItemType.ITEM_ACTIVE, Quality = 1 })

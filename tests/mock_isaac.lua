@@ -1180,7 +1180,7 @@ local function installEnums(profile)
     }
 
     _G.KnifeVariant = {
-        CHOPPER = 0,
+        MOMS_KNIFE = 0,
         BONE_CLUB = 1,
         BONE_SCYTHE = 2,
         BERSERK_CLUB = 3,
@@ -1192,7 +1192,7 @@ local function installEnums(profile)
     }
 
     _G.KnifeSubType = {
-        PROJECTILE = 0,
+        PROJECTILE = 1,
         CLUB_HITBOX = 4,
     }
 

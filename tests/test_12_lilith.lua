@@ -94,6 +94,18 @@ return {
         assert(rData2.activeEchoStacks == 0, "Echo must expire in Room C")
         assert(restored:GetEffects():GetCollectibleEffectNum(CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS) == 0,
             "Echo must NOT carry over into Room C")
+
+        -- Warm Exit-to-Menu -> Continue in Room A with pendingEchoStacks > 0 must NOT prematurely fire echo during pre-start MC_POST_NEW_ROOM
+        restored:UseActiveItem(CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS, 0, ActiveSlot.SLOT_PRIMARY)
+        assert(rData2.pendingEchoStacks == 1)
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
+        assert(restored:GetEffects():GetCollectibleEffectNum(CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS) == 0,
+            "Warm Continue pre-start MC_POST_NEW_ROOM must NOT grant free Box of Friends echo in the same room")
+        assert(Save2.GetRelicData(restored, "lilith").pendingEchoStacks == 1,
+            "Warm Continue must preserve pendingEchoStacks == 1 until actually entering a new room")
     end,
 
     test_familiar_multiplier_applies_1_35x_for_holders_only = function()

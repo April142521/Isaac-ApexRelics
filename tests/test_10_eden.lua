@@ -163,6 +163,25 @@ return {
         assert(Compat2.GetInnateCollectibleCount(restored, compB, "apex_eden") == 1, "Expected exactly 1 restored innate copy of compB")
         local restoredData = Save2.GetRelicData(restored, "eden")
         assert(restoredData.compiledA == compA and restoredData.compiledB == compB)
+
+        -- Warm Exit-to-Menu -> Continue (same Lua VM, NO module reload/Init):
+        -- Pre-start MC_POST_NEW_ROOM / MC_POST_NEW_LEVEL must NOT roll or orphan extra innate passives!
+        local prevGen = restoredData.floorGen
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
+        T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL)
+        assert(Save2.GetRelicData(restored, "eden").floorGen == prevGen,
+            "Warm Continue pre-start MC_POST_NEW_LEVEL must NOT run before MC_POST_GAME_STARTED(true)")
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
+        local afterWarm = Save2.GetRelicData(restored, "eden")
+        assert(afterWarm.floorGen == prevGen, "Warm Continue must NOT increment floorGen during pre-start MC_POST_NEW_LEVEL")
+        assert(afterWarm.compiledA == compA and afterWarm.compiledB == compB, "Warm Continue must preserve compiled pair")
+        local totalInnate = 0
+        for _, id in ipairs({ 101, 102, 103, 104, 201, 202, 203 }) do
+            totalInnate = totalInnate + Compat2.GetInnateCollectibleCount(restored, id, "apex_eden")
+        end
+        assert(totalInnate == 2, "Warm Continue must NOT leak orphaned innate items (expected 2 total, got " .. tostring(totalInnate) .. ")")
     end,
 
     test_boss_three_choice_keep_a_converts_innate_to_permanent_and_blocks_coop_thief = function()

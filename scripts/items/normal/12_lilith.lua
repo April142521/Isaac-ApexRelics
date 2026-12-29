@@ -265,6 +265,10 @@ local function onPostGameStarted(_, isContinued)
     end
 end
 
+local function onPreGameExit()
+    gameStarted = false
+end
+
 local function onPostNewRoom()
     processedFamiliarTears = {}
     processedKills = {}
@@ -428,6 +432,7 @@ local function unregisterCallbacks(mod)
         return
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    mod:RemoveCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseBoxOfFriends)
     mod:RemoveCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
@@ -467,6 +472,7 @@ function PrimevalWomb.Init(mod, ctx)
     end
 
     modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    modRef:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS ~= nil then
         modRef:AddCallback(ModCallbacks.MC_USE_ITEM, onUseBoxOfFriends, CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS)

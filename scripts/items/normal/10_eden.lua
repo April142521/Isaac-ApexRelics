@@ -721,6 +721,10 @@ local function onPostGameStarted(_, isContinued)
     end
 end
 
+local function onPreGameExit()
+    gameStarted = false
+end
+
 local function onPostNewLevel()
     if not gameStarted then
         return
@@ -945,6 +949,7 @@ local function unregisterCallbacks(mod)
         return
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    mod:RemoveCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit)
@@ -994,6 +999,7 @@ function PrimeSeed.Init(mod, ctx)
 
     local earlyPrio = (CallbackPriority ~= nil and CallbackPriority.EARLY) or -100
     modRef:AddCallback(ModCallbacks.MC_POST_GAME_STARTED, onPostGameStarted)
+    modRef:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_INIT, onPostPickupInit, PickupVariant.PICKUP_COLLECTIBLE)

@@ -33,6 +33,7 @@ local RegistryRef = nil
 local SaveManagerRef = nil
 local UtilsRef = defaultUtils
 
+local gameStarted = false
 local roomTransitioning = false
 local transitionClearFrame = -1
 local doubledWisps = {}
@@ -457,6 +458,7 @@ end
 -- Callbacks
 
 local function onPostGameStarted(_, isContinued)
+    gameStarted = true
     roomTransitioning = false
     transitionClearFrame = -1
     doubledWisps = {}
@@ -485,6 +487,7 @@ local function onPreRoomExit()
 end
 
 local function onPreGameExit()
+    gameStarted = false
     roomTransitioning = true
     transitionClearFrame = getFrameCount() + 2
 end
@@ -517,6 +520,9 @@ local function onPostAddCollectible(_, collectibleId, _charge, _firstTime, _slot
 end
 
 local function onFamiliarInit(_, familiar)
+    if not gameStarted then
+        return
+    end
     doubleWispHpOnce(familiar)
 end
 
@@ -730,6 +736,7 @@ function CodexOfSeraphim.Init(mod, ctx)
     SaveManagerRef = ctx and ctx.SaveManager or nil
     UtilsRef = (ctx and ctx.Utils) or defaultUtils
 
+    gameStarted = false
     roomTransitioning = false
     transitionClearFrame = -1
     doubledWisps = {}
