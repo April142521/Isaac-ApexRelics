@@ -559,8 +559,10 @@ local function installEnums(profile)
         MC_POST_PLAYER_NEW_ROOM_TEMP_EFFECTS = 1025,
         MC_PRE_CHANGE_ROOM = 1061,
         MC_POST_TEAR_DEATH = 1033,
-        MC_PRE_ITEM_OVERLAY_SHOW = 1040,
+        MC_PRE_ENTITY_THROW = 1040,
+        MC_POST_ENTITY_THROW = 1041,
         MC_PRE_ROOM_EXIT = 1043,
+        MC_PRE_ITEM_OVERLAY_SHOW = 1076,
         MC_PRE_GLOWING_HOURGLASS_LOAD = 1050,
         MC_POST_GLOWING_HOURGLASS_LOAD = 1051,
         MC_POST_GLOWING_HOURGLASS_SAVE = 1052,
@@ -578,16 +580,20 @@ local function installEnums(profile)
         MC_POST_SLOT_UPDATE = 1122,
         MC_POST_DEVIL_CALCULATE = 1133,
         MC_PRE_LASER_UPDATE = 1167,
+        MC_PLAYER_GRID_COLLISION = 1172,
         MC_EVALUATE_FAMILIAR_MULTIPLIER = 1225,
         MC_POST_PLAYER_COLLISION = 1231,
         MC_POST_FAMILIAR_COLLISION = 1235,
         MC_POST_PICKUP_COLLISION = 1239,
+        MC_POST_NPC_COLLISION = 1247,
         MC_POST_LASER_COLLISION = 1249,
         MC_PICKUP_GET_COIN_VALUE = 1250,
+        MC_POST_PLAYER_GET_MULTI_SHOT_PARAMS = 1251,
         MC_POST_FAMILIAR_FIRE_PROJECTILE = 1252,
         MC_POST_FIRE_BONE_CLUB = 1254,
         MC_POST_FIRE_BRIMSTONE = 1255,
         MC_PRE_PICKUP_VOIDED = 1265,
+        MC_PRE_PICKUP_VOIDED_ABYSS = 1266,
         MC_POST_GRID_ENTITY_POOP_UPDATE = 1413,
         MC_PRE_PLAYER_REVIVE = 1481,
     }
@@ -597,7 +603,7 @@ local function installEnums(profile)
         callbacks.MC_POST_BRIMSTONE_SNEEZE = 1037
         callbacks.MC_TRY_ADD_TO_BAG_OF_CRAFTING = 1101
         callbacks.MC_POST_ADD_TO_BAG_OF_CRAFTING = 1102
-        callbacks.MC_POST_PLAYER_GET_MULTI_SHOT_PARAMS = 1103
+        callbacks.MC_EVALUATE_MULTI_SHOT_PARAMS = 1103
     end
 
     _G.ModCallbacks = callbacks
@@ -815,6 +821,7 @@ local function installEnums(profile)
         ENTITY_MONSTRO = 20,
         ENTITY_MOM = 45,
         ENTITY_POOP = 245,
+        ENTITY_DARK_ESAU = 866,
         ENTITY_EFFECT = 1000,
     }
 
@@ -1050,8 +1057,10 @@ local function installEnums(profile)
         SOUND_HOLY = 54,
         SOUND_MEAT_IMPACTS = 69,
         SOUND_BLACK_POOF = 80,
+        SOUND_STATIC = 81,
         SOUND_POWERUP1 = 128,
         SOUND_POWERUP_SPEWER = 132,
+        SOUND_ROCK_CRUMBLE = 137,
         SOUND_LIGHTBOLT = 172,
         SOUND_BLOODSHOOT = 178,
         SOUND_EXPLOSION_STRONG = 184,
@@ -1061,8 +1070,12 @@ local function installEnums(profile)
         SOUND_SUPERHOLY = 266,
         SOUND_THUMBSUP = 267,
         SOUND_THUMBS_DOWN = 268,
+        SOUND_CASH_REGISTER = 274,
         SOUND_HOLY_MANTLE = 277,
         SOUND_BONE_SNAP = 462,
+        SOUND_WHIP = 494,
+        SOUND_WHIP_HIT = 495,
+        SOUND_BONE_BOUNCE = 499,
         SOUND_SWORD_SPIN = 538,
         SOUND_LAZARUS_FLIP_DEAD = 582,
         SOUND_LAZARUS_FLIP_ALIVE = 583,
@@ -1070,8 +1083,12 @@ local function installEnums(profile)
         SOUND_BERSERK_START = 592,
         SOUND_BERSERK_TICK = 593,
         SOUND_BERSERK_END = 594,
+        SOUND_EDEN_GLITCH = 595,
         SOUND_POOPITEM_THROW = 605,
         SOUND_POOPITEM_STORE = 606,
+        SOUND_ANIMA_TRAP = 611,
+        SOUND_ANIMA_BREAK = 613,
+        SOUND_DARK_ESAU_OPEN = 616,
     }
 
     _G.PillColor = {
@@ -1416,10 +1433,13 @@ local function installEnums(profile)
         FART = 34,
         PLAYER_CREEP_HOLYWATER = 37,
         PLAYER_CREEP_RED = 46,
+        HOT_BOMB_FIRE = 51,
+        RED_CANDLE_FLAME = 52,
         PLAYER_CREEP_GREEN = 53,
         PLAYER_CREEP_HOLYWATER_TRAIL = 54,
         CREEP_BROWN = 56,
         SHOCKWAVE = 61,
+        ROCK_EXPLOSION = 62,
         SHOCKWAVE_DIRECTIONAL = 67,
         DICE_FLOOR = 76,
         CREEP_SLIPPERY_BROWN = 94,
@@ -1434,6 +1454,7 @@ local function installEnums(profile)
         FIRE_WAVE = 148,
         CREEP_SLIPPERY_BROWN_GROWING = 155,
         CLEAVER_SLASH = 176,
+        ANIMA_CHAIN = 193,
         CREEP_LIQUID_POOP = 195,
     }
 
@@ -1446,7 +1467,11 @@ local function installEnums(profile)
         FLAG_MIDAS_FREEZE = 1 << 10,
         FLAG_FEAR = 1 << 11,
         FLAG_BURN = 1 << 12,
-        -- Fengari uses 32-bit signed ints (real bits 34, 54, 56 overflow); map to unused bits 26/27/28 in mock.
+        -- Fengari uses 32-bit signed ints (real bits >= 31 overflow); map to unused bits 22..28 in mock.
+        FLAG_GLITCH = 1 << 22,
+        FLAG_ICE = 1 << 23,
+        FLAG_HELD = 1 << 24,
+        FLAG_THROWN = 1 << 25,
         FLAG_BRIMSTONE_MARKED = 1 << 26,
         FLAG_BLEED_OUT = 1 << 27,
         FLAG_WEAKNESS = 1 << 28,
@@ -1725,13 +1750,25 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:HasCollectible(id, ignoreModifiers)
         return self:GetCollectibleNum(id, ignoreModifiers, false) > 0
     end
-    function EntityPlayerMT:AddCollectible(id, charge, firstTime)
+    function EntityPlayerMT:AddCollectible(id, charge, firstTime, poolType)
         local cancel = MockIsaac.FireCallback(ModCallbacks.MC_PRE_ADD_COLLECTIBLE, id, id, charge or 0, firstTime ~= false, ActiveSlot.SLOT_PRIMARY, 0, self)
         if cancel == false then
             return
         end
         self._collectibles[id] = (self._collectibles[id] or 0) + 1
         table.insert(self._collectibleHistory, id)
+        self._collectibleHistoryItems = self._collectibleHistoryItems or {}
+        local resolvedPool = poolType ~= nil and poolType or (state.lastPool or ItemPoolType.POOL_TREASURE)
+        table.insert(self._collectibleHistoryItems, {
+            _itemId = id,
+            _poolType = resolvedPool,
+            _isTrinket = false,
+            _time = state.frameCount,
+            GetItemID = function(entry) return entry._itemId end,
+            GetItemPoolType = function(entry) return entry._poolType end,
+            IsTrinket = function(entry) return entry._isTrinket == true end,
+            GetTime = function(entry) return entry._time or 0 end,
+        })
         MockIsaac.FireCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, id, id, charge or 0, firstTime ~= false, ActiveSlot.SLOT_PRIMARY, 0, self)
     end
     function EntityPlayerMT:RemoveCollectible(id)
@@ -1742,8 +1779,45 @@ function MockIsaac.Reset(profile)
             else
                 self._collectibles[id] = count - 1
             end
+            if self._collectibleHistoryItems then
+                for i = #self._collectibleHistoryItems, 1, -1 do
+                    if self._collectibleHistoryItems[i]._itemId == id then
+                        table.remove(self._collectibleHistoryItems, i)
+                        break
+                    end
+                end
+            end
             MockIsaac.FireCallback(ModCallbacks.MC_POST_TRIGGER_COLLECTIBLE_REMOVED, id, self, id)
         end
+    end
+    function EntityPlayerMT:GetHistory()
+        local pl = self
+        return {
+            GetCollectiblesHistory = function()
+                local copy = {}
+                for i, entry in ipairs(pl._collectibleHistoryItems or {}) do
+                    copy[i] = entry
+                end
+                return copy
+            end,
+        }
+    end
+    function EntityPlayerMT:GetHeldEntity() return self._heldEntity end
+    function EntityPlayerMT:SetHeldEntity(ent)
+        if self._heldEntity ~= nil and self._heldEntity ~= ent and type(self._heldEntity.ClearEntityFlags) == "function" then
+            self._heldEntity:ClearEntityFlags(EntityFlag.FLAG_HELD)
+        end
+        self._heldEntity = ent
+        if ent ~= nil and type(ent.AddEntityFlags) == "function" then
+            ent:AddEntityFlags(EntityFlag.FLAG_HELD)
+        end
+    end
+    function EntityPlayerMT:AddItemWisp(collectibleId, pos, _adjustOrbitLayer)
+        local spawnPos = pos or self.Position or VectorCtor(320, 280)
+        return MockIsaac.SpawnFamiliar(FamiliarVariant.ITEM_WISP, collectibleId or 0, spawnPos, self, {
+            maxHp = 4,
+            hp = 4,
+        })
     end
     function EntityPlayerMT:GetCollectibleCount()
         local total = 0
@@ -1985,6 +2059,7 @@ function MockIsaac.Reset(profile)
     end
     function EntityPlayerMT:HasEntityFlags(flag) return ((self.EntityFlags or 0) & flag) == flag end
     function EntityPlayerMT:AddEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) | flag end
+    function EntityPlayerMT:ClearEntityFlags(flag) self.EntityFlags = (self.EntityFlags or 0) & (~flag) end
     function EntityPlayerMT:GetBagOfCraftingContent()
         local copy = {}
         for i, v in ipairs(self._bagContent or {}) do
@@ -2014,6 +2089,7 @@ function MockIsaac.Reset(profile)
     function EntityPickupMT:GetData() return self._data end
     function EntityPickupMT:GetSprite() return self._sprite end
     function EntityPickupMT:ToPickup() return self end
+    function EntityPickupMT:IsShopItem() return self.Price ~= nil and self.Price ~= 0 end
     function EntityPickupMT:Exists() return not self._removed end
     function EntityPickupMT:Remove()
         self._removed = true
@@ -2486,6 +2562,8 @@ function MockIsaac.Reset(profile)
         Spawn = function(_, eType, variant, pos, vel, spawner, subType, seed)
             if eType == EntityType.ENTITY_PICKUP then
                 return MockIsaac.SpawnPickup(variant, subType, pos, { velocity = vel, spawner = spawner, seed = seed })
+            elseif eType == EntityType.ENTITY_FAMILIAR then
+                return MockIsaac.SpawnFamiliar(variant, subType, pos, spawner, { velocity = vel, seed = seed })
             elseif eType == EntityType.ENTITY_TEAR then
                 -- Real Isaac.Spawn(ENTITY_TEAR) defaults Height to -5 (near floor) unless explicitly raised.
                 return MockIsaac.SpawnTear(pos, vel, spawner, { variant = variant, subType = subType, seed = seed, height = -5 })
@@ -3317,11 +3395,64 @@ end
 function MockIsaac.TriggerPlayerCollision(player, collider, low)
     if not player then return nil end
     local pre = MockIsaac.FireCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, player.Variant or 0, player, collider, low == true)
-    if pre == false then
-        return false
+    -- Real Isaac/REPENTOGON: returning true (or { Collide = false }) ignores collision; false forces physical collision.
+    if pre == true or (type(pre) == "table" and pre.Collide == false) then
+        return pre
     end
     MockIsaac.FireCallback(ModCallbacks.MC_POST_PLAYER_COLLISION, player.Variant or 0, player, collider, low == true)
     return pre
+end
+
+function MockIsaac.TriggerEntityThrow(player, heldEntity, velocity)
+    if not player or not heldEntity then return nil end
+    local vel = velocity or Vector(10, 0)
+    local override = MockIsaac.FireCallback(ModCallbacks.MC_PRE_ENTITY_THROW, nil, player, heldEntity, vel)
+    if override ~= nil and type(override.X) == "number" and type(override.Y) == "number" then
+        vel = override
+    end
+    if type(player.SetHeldEntity) == "function" then
+        player:SetHeldEntity(nil)
+    end
+    if type(heldEntity.ClearEntityFlags) == "function" then
+        heldEntity:ClearEntityFlags(EntityFlag.FLAG_HELD)
+    end
+    if type(heldEntity.AddEntityFlags) == "function" then
+        heldEntity:AddEntityFlags(EntityFlag.FLAG_THROWN)
+    end
+    heldEntity.Velocity = Vector(vel.X, vel.Y)
+    MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_THROW, nil, player, heldEntity, vel)
+    return vel
+end
+
+function MockIsaac.TriggerPickupVoidedAbyss(pickup)
+    if not pickup then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_PRE_PICKUP_VOIDED_ABYSS, pickup.Variant, pickup)
+end
+
+function MockIsaac.TriggerNpcCollision(npc, collider, low)
+    if not npc then return nil end
+    local pre = MockIsaac.FireCallback(ModCallbacks.MC_PRE_NPC_COLLISION, npc.Type, npc, collider, low == true)
+    if pre == true or (type(pre) == "table" and pre.Collide == false) then
+        return pre
+    end
+    MockIsaac.FireCallback(ModCallbacks.MC_POST_NPC_COLLISION, npc.Type, npc, collider, low == true)
+    return pre
+end
+
+function MockIsaac.TriggerPlayerGridCollision(player, gridIdx, gridEntity)
+    if not player then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_PLAYER_GRID_COLLISION, player.Variant or 0, player, gridIdx, gridEntity)
+end
+
+function MockIsaac.SpawnDarkEsau(pos, opts)
+    opts = opts or {}
+    return MockIsaac.AddEnemy(EntityType.ENTITY_DARK_ESAU, 0, pos or Vector(260, 260), opts.hp or 1000, {
+        maxHp = opts.maxHp or 1000,
+        velocity = opts.velocity or Vector(0, 0),
+        isBoss = opts.isBoss == true,
+        entityFlags = opts.entityFlags or 0,
+        seed = opts.seed,
+    })
 end
 
 function MockIsaac.TriggerFamiliarUpdate(familiar)
