@@ -456,4 +456,98 @@ return {
         fam:InvalidateCachedMultiplier()
         assert(approxEqual(fam:GetMultiplier(), 2.7, 1e-4))
     end,
+
+    test_point_to_segment_distance = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        -- Point directly above midpoint of (0,0)-(100,0)
+        assert(approxEqual(Utils.PointToSegmentDistance(Vector(50, 30), Vector(0, 0), Vector(100, 0)), 30.0, 1e-4))
+        -- Point beyond endpoint clamps to endpoint
+        assert(approxEqual(Utils.PointToSegmentDistance(Vector(130, 40), Vector(0, 0), Vector(100, 0)), 50.0, 1e-4))
+        -- Degenerate zero-length segment
+        assert(approxEqual(Utils.PointToSegmentDistance(Vector(3, 4), Vector(0, 0), Vector(0, 0)), 5.0, 1e-4))
+        -- Nil safety
+        assert(Utils.PointToSegmentDistance(nil, Vector(0, 0), Vector(10, 0)) == math.huge)
+    end,
+
+    test_phase3a_mock_enums_and_tainted_helpers = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+
+        -- Verified Phase 3A enums
+        assert(EntityType.ENTITY_POOP == 245)
+        assert(EntityPoopVariant.FLAMING == 13 and EntityPoopVariant.STINKY == 14 and EntityPoopVariant.HOLY == 16)
+        assert(GridPoopVariant.RED == 1 and GridPoopVariant.HOLY == 6 and GridPoopVariant.BLACK == 5)
+        assert(PoopSpellType.SPELL_BURNING == 3 and PoopSpellType.SPELL_STINKY == 5 and PoopSpellType.SPELL_HOLY == 7 and PoopSpellType.SPELL_LIQUID == 8 and PoopSpellType.SPELL_DIARRHEA == 11)
+        assert(NullItemID.ID_BERSERK_SAMSON == 103 and NullItemID.ID_DARK_ARTS == 111 and NullItemID.ID_HEMOPTYSIS == 117)
+        assert(CollectibleType.COLLECTIBLE_BERSERK == 704 and CollectibleType.COLLECTIBLE_HEMOPTYSIS == 726)
+        assert(KnifeVariant.DONKEY_JAWBONE == 3 and KnifeVariant.BERSERK_CLUB == 3)
+        assert(DamageFlag.DAMAGE_SPAWN_TEMP_HEART == (1 << 29))
+        assert(EntityFlag.FLAG_BRIMSTONE_MARKED ~= nil and EntityFlag.FLAG_BRIMSTONE_MARKED ~= 0)
+        assert(TearFlags.TEAR_BACKSTAB ~= nil and TearFlags.TEAR_BACKSTAB ~= 0)
+        assert(EffectVariant.CREEP_LIQUID_POOP == 195 and EffectVariant.HALLOWED_GROUND == 112 and EffectVariant.SMOKE_CLOUD == 141 and EffectVariant.FART == 34)
+        assert(SoundEffect.SOUND_SWORD_SPIN == 538 and SoundEffect.SOUND_LAZARUS_FLIP_DEAD == 582 and SoundEffect.SOUND_BERSERK_START == 592)
+        assert(ModCallbacks.MC_POST_LASER_INIT == 47 and ModCallbacks.MC_POST_LASER_UPDATE == 48 and ModCallbacks.MC_POST_PLAYER_COLLISION == 1231)
+
+        -- Player null effects, poop mana/spells, aim direction, flipped form
+        local p = T.CreatePlayer(PlayerType.PLAYER_BLUEBABY_B)
+        assert(p:GetEffects():HasNullEffect(NullItemID.ID_DARK_ARTS) == false)
+        p:GetEffects():AddNullEffect(NullItemID.ID_DARK_ARTS, false, 1)
+        assert(p:GetEffects():HasNullEffect(NullItemID.ID_DARK_ARTS) == true)
+        p:GetEffects():RemoveNullEffect(NullItemID.ID_DARK_ARTS, 1)
+        assert(p:GetEffects():HasNullEffect(NullItemID.ID_DARK_ARTS) == false)
+
+        p:AddPoopMana(3)
+        assert(p:GetPoopMana() == 3)
+        p:SetPoopSpell(0, PoopSpellType.SPELL_BURNING)
+        assert(p:GetPoopSpell(0) == PoopSpellType.SPELL_BURNING)
+        assert(p:GetAimDirection() ~= nil)
+
+        local lazA = T.CreatePlayer(PlayerType.PLAYER_LAZARUS_B)
+        local lazB = T.CreatePlayer(PlayerType.PLAYER_LAZARUS2_B)
+        lazA:SetFlippedForm(lazB)
+        assert(lazA:GetFlippedForm() == lazB and lazB:GetFlippedForm() == lazA)
+
+        -- SpawnEffect, SpawnEntityPoop, TriggerPlayerCollision, TriggerFamiliarCollision/Update
+        local mod = RegisterMod("Phase3AMockTest", 1)
+        local seen = {}
+        mod:AddCallback(ModCallbacks.MC_POST_EFFECT_INIT, function(_, eff) seen.eff = eff end)
+        mod:AddCallback(ModCallbacks.MC_PRE_PLAYER_COLLISION, function(_, pl, col) seen.pcol = { pl, col } end)
+        mod:AddCallback(ModCallbacks.MC_PRE_FAMILIAR_COLLISION, function(_, fam, col) seen.fcol = { fam, col }; return true end)
+        mod:AddCallback(ModCallbacks.MC_FAMILIAR_UPDATE, function(_, fam) seen.fupd = fam end)
+
+        local eff = T.SpawnEffect(EffectVariant.CREEP_LIQUID_POOP, Vector(300, 260), p)
+        assert(eff ~= nil and eff:Exists() and seen.eff == eff)
+        local ePoop = T.SpawnEntityPoop(EntityPoopVariant.FLAMING, Vector(310, 260), p)
+        assert(ePoop ~= nil and ePoop.Type == EntityType.ENTITY_POOP and ePoop.Variant == EntityPoopVariant.FLAMING)
+        local enemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(320, 260), 20)
+        T.TriggerPlayerCollision(p, enemy, false)
+        assert(seen.pcol[1] == p and seen.pcol[2] == enemy)
+        local clot = T.SpawnFamiliar(FamiliarVariant.BLOOD_BABY, 0, Vector(300, 280), p)
+        T.TriggerFamiliarUpdate(clot)
+        assert(seen.fupd == clot)
+        local proj = T.SpawnProjectile(Vector(300, 280), Vector(1, 0), enemy)
+        assert(T.TriggerFamiliarCollision(clot, proj, false) == true and seen.fcol[1] == clot)
+        assert(p.GetMaxCharge == nil and type(p.GetActiveMaxCharge) == "function",
+            "Mock must expose real REPENTOGON GetActiveMaxCharge, not fictional GetMaxCharge")
+    end,
+
+    test_make_entity_ref_supports_luabridge_callable_table = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        -- Real Isaac LuaBridge exposes EntityRef as a callable table (NOT type == "function")!
+        assert(type(_G.EntityRef) == "table", "Mock EntityRef must be a LuaBridge-faithful callable table")
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local ref = Utils.MakeEntityRef(player)
+        assert(ref ~= nil and ref.Entity == player and ref._isEntityRef == true,
+            "Utils.MakeEntityRef must invoke LuaBridge callable-table EntityRef(entity)")
+
+        -- Safe fallback when EntityRef global is absent
+        local savedCtor = _G.EntityRef
+        _G.EntityRef = nil
+        local fallbackRef = Utils.MakeEntityRef(player)
+        _G.EntityRef = savedCtor
+        assert(fallbackRef ~= nil and fallbackRef.Entity == player)
+    end,
 }

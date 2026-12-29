@@ -22,7 +22,14 @@ local ALL_ITEM_MODULES = {
     { path = "scripts.items.normal.16_bethany", key = "bethany" },
     { path = "scripts.items.normal.17_jacob_esau", key = "jacob_esau" },
     { path = "scripts.items.tainted.18_t_isaac", key = "t_isaac" },
+    { path = "scripts.items.tainted.19_t_magdalene", key = "t_magdalene" },
     { path = "scripts.items.tainted.20_t_cain", key = "t_cain" },
+    { path = "scripts.items.tainted.21_t_judas", key = "t_judas" },
+    { path = "scripts.items.tainted.22_t_bluebaby", key = "t_bluebaby" },
+    { path = "scripts.items.tainted.23_t_eve", key = "t_eve" },
+    { path = "scripts.items.tainted.24_t_samson", key = "t_samson" },
+    { path = "scripts.items.tainted.25_t_azazel", key = "t_azazel" },
+    { path = "scripts.items.tainted.26_t_lazarus", key = "t_lazarus" },
     { path = "scripts.items.tainted.28_t_lost", key = "t_lost" },
 }
 
@@ -250,8 +257,8 @@ return {
     test_e2e_phase2a_bootstrap_registers_all_13_modules = function()
         resetAndBoot(nil, false)
 
-        assert(ApexRelics.Version == "0.3.0",
-            "Expected ApexRelics.Version == '0.3.0', got '" .. tostring(ApexRelics.Version) .. "'")
+        assert(ApexRelics.Version == "0.4.0",
+            "Expected ApexRelics.Version == '0.4.0', got '" .. tostring(ApexRelics.Version) .. "'")
         assert(ApexRelics.RepentogonLoaded == true, "Expected REPENTOGON loaded")
         assert(type(ApexRelics.Ctx) == "table" and ApexRelics.Ctx.Utils ~= nil,
             "Expected ApexRelics.Ctx.Utils wired by main.lua")
@@ -590,7 +597,12 @@ return {
             "Expected combined in-place Damage " .. tostring(expected) .. ", got " .. tostring(res and res.Damage))
         assert(postCalls == 1, "Chained scaling must invoke later hook exactly once, got " .. tostring(postCalls))
         assert(approxEqual(seenAmount, expected), "Later callback must receive scaled Damage, got " .. tostring(seenAmount))
-        assert(seenExtra == sentinelExtra, "extraSource must survive intact across all 3 scaling hooks")
+        if T.GetProfile() == "repentance_plus" then
+            assert(seenExtra == sentinelExtra, "extraSource must survive intact across all 3 scaling hooks on Rep+")
+        else
+            -- Real REPENTOGON 1.0.12e main_ex.lua:1339 passes strictly 5 args and drops extraSource.
+            assert(seenExtra == nil, "1.0.12e profile mirrors main_ex.lua:1339 dropping extraSource")
+        end
 
         -- End-to-end TakeDamage checks HP deduction and cancellation
         local hpBefore = foe.HitPoints

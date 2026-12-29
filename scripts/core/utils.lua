@@ -107,6 +107,17 @@ function Utils.GetEntityKey(entity)
     return tostring(hash) .. ":" .. tostring(seed)
 end
 
+-- Construct a real Isaac EntityRef safely (LuaBridge exposes EntityRef as a callable table, not a function).
+function Utils.MakeEntityRef(entity)
+    if entity ~= nil and _G.EntityRef ~= nil then
+        local ok, ref = pcall(_G.EntityRef, entity)
+        if ok and ref ~= nil then
+            return ref
+        end
+    end
+    return { Entity = entity }
+end
+
 function Utils.IsHostileEnemy(entity)
     if not isEntityAlive(entity) or type(entity.ToNPC) ~= "function" then
         return false
@@ -365,6 +376,26 @@ function Utils.AddTearFlag(tear, flags)
         end
     end)
     return ok == true
+end
+
+function Utils.PointToSegmentDistance(p, a, b)
+    if p == nil or a == nil or b == nil then
+        return math.huge
+    end
+    local abx = (b.X or 0) - (a.X or 0)
+    local aby = (b.Y or 0) - (a.Y or 0)
+    local apx = (p.X or 0) - (a.X or 0)
+    local apy = (p.Y or 0) - (a.Y or 0)
+    local lenSq = abx * abx + aby * aby
+    if lenSq <= 1e-9 then
+        return math.sqrt(apx * apx + apy * apy)
+    end
+    local t = math.max(0.0, math.min(1.0, (apx * abx + apy * aby) / lenSq))
+    local cx = (a.X or 0) + abx * t
+    local cy = (a.Y or 0) + aby * t
+    local dx = (p.X or 0) - cx
+    local dy = (p.Y or 0) - cy
+    return math.sqrt(dx * dx + dy * dy)
 end
 
 function Utils.HasRelic(player, relicKey, Registry)

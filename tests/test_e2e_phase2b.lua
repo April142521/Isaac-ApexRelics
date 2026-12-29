@@ -22,7 +22,14 @@ local ALL_ITEM_MODULES = {
     { path = "scripts.items.normal.16_bethany", key = "bethany" },
     { path = "scripts.items.normal.17_jacob_esau", key = "jacob_esau" },
     { path = "scripts.items.tainted.18_t_isaac", key = "t_isaac" },
+    { path = "scripts.items.tainted.19_t_magdalene", key = "t_magdalene" },
     { path = "scripts.items.tainted.20_t_cain", key = "t_cain" },
+    { path = "scripts.items.tainted.21_t_judas", key = "t_judas" },
+    { path = "scripts.items.tainted.22_t_bluebaby", key = "t_bluebaby" },
+    { path = "scripts.items.tainted.23_t_eve", key = "t_eve" },
+    { path = "scripts.items.tainted.24_t_samson", key = "t_samson" },
+    { path = "scripts.items.tainted.25_t_azazel", key = "t_azazel" },
+    { path = "scripts.items.tainted.26_t_lazarus", key = "t_lazarus" },
     { path = "scripts.items.tainted.28_t_lost", key = "t_lost" },
 }
 
@@ -231,8 +238,8 @@ return {
     test_e2e_phase2b_bootstrap_registers_all_20_modules_and_version_0_3_0 = function()
         resetAndBoot(nil, false)
 
-        assert(ApexRelics.Version == "0.3.0",
-            "Expected ApexRelics.Version == '0.3.0', got '" .. tostring(ApexRelics.Version) .. "'")
+        assert(ApexRelics.Version == "0.4.0",
+            "Expected ApexRelics.Version == '0.4.0', got '" .. tostring(ApexRelics.Version) .. "'")
         assert(ApexRelics.Ctx ~= nil and ApexRelics.Ctx.BaseStats ~= nil and ApexRelics.Ctx.Utils ~= nil,
             "Expected Ctx.BaseStats and Ctx.Utils exposed")
 
