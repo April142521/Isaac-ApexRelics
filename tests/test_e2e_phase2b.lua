@@ -317,27 +317,34 @@ return {
     end,
 
     test_e2e_phase2b_save_continue_json_roundtrip = function()
-        -- #10 Eden: compiled pair + Boss 3-choice pedestals survive Save & Continue
+        -- #10 Eden: compiled pair + Boss 3-choice pedestals survive Save & Continue (and PoolManager never hijacks Keep A)
         assertSaveRoundTrip("eden", "PLAYER_EDEN",
-            function(player, _def, saveManager)
+            function(player, def, saveManager)
                 Game():GetLevel():SetStage(LevelStage.STAGE1_1, StageType.STAGETYPE_ORIGINAL)
                 T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+                -- Prime a same-frame secret-pool draw so PoolManager has a live cached pool right before Boss clean award
+                Game():GetItemPool():GetCollectible(ItemPoolType.POOL_SECRET, true, 1234, CollectibleType.COLLECTIBLE_SAD_ONION)
                 local room = Game():GetRoom()
                 room:SetType(RoomType.ROOM_BOSS)
                 T.FireCallback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD)
                 local rData = saveManager.GetRelicData(player, "eden")
                 local choiceCount = 0
-                for _ in pairs(saveManager.GetRunState().edenChoices) do
+                local keepASeen = false
+                for _, entry in pairs(saveManager.GetRunState().edenChoices) do
                     choiceCount = choiceCount + 1
+                    if entry.choice == "keep_a" and entry.itemId == rData.compiledA and entry.itemId ~= def.itemId then
+                        keepASeen = true
+                    end
                 end
-                assert(choiceCount == 3, "Expected 3 persisted edenChoices")
+                assert(choiceCount == 3 and keepASeen, "Expected 3 persisted edenChoices with un-hijacked Keep A")
                 return { compA = rData.compiledA, compB = rData.compiledB, choiceCount = choiceCount }
             end,
             function(player, saveManager, snap)
                 local rData = saveManager.GetRelicData(player, "eden")
                 assert(rData.compiledA == snap.compA and rData.compiledB == snap.compB)
-                assert(player:GetInnateCollectibleNum(snap.compA) == 1)
-                assert(player:GetInnateCollectibleNum(snap.compB) == 1)
+                local Compat = ApexRelics.Ctx.Compat
+                assert(Compat.GetInnateCollectibleCount(player, snap.compA, "apex_eden") == 1)
+                assert(Compat.GetInnateCollectibleCount(player, snap.compB, "apex_eden") == 1)
                 local restoredChoices = 0
                 for _ in pairs(saveManager.GetRunState().edenChoices) do
                     restoredChoices = restoredChoices + 1
@@ -373,8 +380,9 @@ return {
             end,
             function(player, saveManager, snap)
                 local rData = saveManager.GetRelicData(player, "keeper")
+                local Compat = ApexRelics.Ctx.Compat
                 assert(rData.goldMag == snap.goldMag)
-                assert(player:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 1)
+                assert(Compat.GetInnateCollectibleCount(player, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_keeper") == 1)
                 assert(player:GetMaxCoins() == 999)
             end
         )

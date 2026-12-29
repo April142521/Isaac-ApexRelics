@@ -6,11 +6,14 @@
 -- each triple-shot volley (1 ammo per frame) into piercing Midas coin rounds
 -- (1.35x damage, rate-limited blue flies on hit, 2-4 coin burst on kill).
 
+local defaultCompat = require("scripts.core.compat")
 local defaultUtils = require("scripts.core.utils")
 
 local MidasVault = {
     Key = "keeper",
 }
+
+local INNATE_GROUP_KEY = "apex_keeper"
 
 local MAX_GOLD_MAG = 60
 local DMG_PER_TEN_COINS = 0.03
@@ -23,12 +26,13 @@ local GOLD_KILL_MARK_FRAMES = 30
 local NICKEL_UPGRADE_CHANCE = 0.15
 
 local modRef = nil
-local CompatRef = nil
+local CompatRef = defaultCompat
 local RegistryRef = nil
 local SaveManagerRef = nil
 local UtilsRef = defaultUtils
 
 local sessionDeepPocketsReconciled = {}
+local appliedDeepPockets = {}
 local lastCoinTier = {}
 local volleyFrame = {}
 local processedCoins = {}
@@ -44,6 +48,10 @@ end
 
 local function getUtils()
     return UtilsRef or defaultUtils
+end
+
+local function getCompat()
+    return CompatRef or defaultCompat
 end
 
 local function getGame()
@@ -159,20 +167,12 @@ local function ensureDeepPockets(player)
     end
     sessionDeepPocketsReconciled[entKey] = true
 
-    local currentInnate = 0
-    if type(player.GetInnateCollectibleNum) == "function" then
-        local okNum, num = pcall(player.GetInnateCollectibleNum, player, dpId)
-        if okNum and isFinite(num) then
-            currentInnate = num
-        end
-    end
+    local compat = getCompat()
+    local currentInnate = compat.GetInnateCollectibleCount(player, dpId, INNATE_GROUP_KEY)
     if currentInnate < 1 then
-        if type(player.AddInnateCollectible) == "function" then
-            pcall(player.AddInnateCollectible, player, dpId, 1)
-        elseif type(player.HasCollectible) == "function" and not player:HasCollectible(dpId) and type(player.AddCollectible) == "function" then
-            pcall(player.AddCollectible, player, dpId, 0, false)
-        end
+        compat.AddInnateCollectible(player, dpId, 1, INNATE_GROUP_KEY)
     end
+    appliedDeepPockets[entKey] = true
 end
 
 local function isFullCoinHearts(player)
@@ -259,6 +259,7 @@ end
 
 local function onPostGameStarted(_, isContinued)
     sessionDeepPocketsReconciled = {}
+    appliedDeepPockets = {}
     lastCoinTier = {}
     volleyFrame = {}
     processedCoins = {}
@@ -296,6 +297,12 @@ end
 local function onPostPeffectUpdate(_, player)
     local entKey = getUtils().GetEntityKey(player)
     if not hasMidasVault(player) then
+        -- Revoke innate Deep Pockets if player lost Midas Vault (e.g., Glowing Hourglass rewind).
+        if appliedDeepPockets[entKey] == true then
+            local dpId = (CollectibleType ~= nil and CollectibleType.COLLECTIBLE_DEEP_POCKETS) or 416
+            getCompat().RemoveInnateCollectible(player, dpId, 1, INNATE_GROUP_KEY)
+        end
+        appliedDeepPockets[entKey] = nil
         sessionDeepPocketsReconciled[entKey] = nil
         lastCoinTier[entKey] = nil
         return
@@ -531,7 +538,11 @@ local function unregisterCallbacks(mod)
         mod:RemoveCallback(ModCallbacks.MC_POST_PICKUP_COLLISION, onPostCoinCollision)
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_FIRE_TEAR, onPostFireTear)
-    mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    else
+        mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    end
     mod:RemoveCallback(ModCallbacks.MC_POST_NPC_DEATH, onPostNpcDeath)
 end
 
@@ -541,12 +552,13 @@ function MidasVault.Init(mod, ctx)
     end
 
     modRef = mod
-    CompatRef = ctx and ctx.Compat or nil
+    CompatRef = (ctx and ctx.Compat) or defaultCompat
     RegistryRef = ctx and ctx.Registry or nil
     SaveManagerRef = ctx and ctx.SaveManager or nil
     UtilsRef = (ctx and ctx.Utils) or defaultUtils
 
     sessionDeepPocketsReconciled = {}
+    appliedDeepPockets = {}
     lastCoinTier = {}
     volleyFrame = {}
     processedCoins = {}
@@ -572,7 +584,11 @@ function MidasVault.Init(mod, ctx)
         modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_COLLISION, onPostCoinCollision, PickupVariant.PICKUP_COIN)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_FIRE_TEAR, onPostFireTear)
-    modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
+        modRef:AddCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    else
+        modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    end
     modRef:AddCallback(ModCallbacks.MC_POST_NPC_DEATH, onPostNpcDeath)
 end
 

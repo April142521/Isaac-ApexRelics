@@ -236,6 +236,11 @@ local function applyEchoEffects(player, stacks)
     local needed = stacks - current
     if needed > 0 and type(effects.AddCollectibleEffect) == "function" then
         pcall(effects.AddCollectibleEffect, effects, CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS, false, needed)
+        if CacheFlag ~= nil and CacheFlag.CACHE_FAMILIARS ~= nil
+            and type(player.AddCacheFlags) == "function" and type(player.EvaluateItems) == "function" then
+            player:AddCacheFlags(CacheFlag.CACHE_FAMILIARS)
+            player:EvaluateItems()
+        end
     end
 end
 
@@ -309,6 +314,7 @@ local function onPostPeffectUpdate(_, player)
     end
     if sessionEchoReconciled[entKey] ~= true then
         sessionEchoReconciled[entKey] = true
+        invalidateHolderFamiliars(player)
         local rData = getOrInitRelicData(player)
         if rData.activeEchoStacks > 0 then
             applyEchoEffects(player, rData.activeEchoStacks)

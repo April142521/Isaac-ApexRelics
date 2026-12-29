@@ -364,8 +364,16 @@ local function fireMiniPulse(player, satPos, activeId, foes)
             end
             return
         elseif activeId == crackId and nearest ~= nil then
-            if EffectVariant ~= nil and EffectVariant.CRACK_THE_SKY ~= nil and Isaac ~= nil and type(Isaac.Spawn) == "function" then
-                pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, EffectVariant.CRACK_THE_SKY, 0, nearest.Position, Vector(0, 0), player)
+            -- Use purely visual zero-damage LIGHT_BEAM + single controlled damage (avoid CRACK_THE_SKY vanilla double-stack).
+            if EntityLaser ~= nil and type(EntityLaser.ShootAngle) == "function" then
+                local diff = nearest.Position - satPos
+                local angle = math.deg(math.atan(diff.Y, diff.X))
+                local beamVar = (LaserVariant ~= nil and LaserVariant.LIGHT_BEAM) or 5
+                local okBeam, beam = pcall(EntityLaser.ShootAngle, beamVar, satPos, angle, 10, Vector(0, 0), player)
+                if okBeam and beam ~= nil then
+                    beam.DisableFollowParent = true
+                    beam.CollisionDamage = 0
+                end
             end
             dealSingularityDamage(nearest, baseDmg * 2.0, player)
             return
@@ -409,10 +417,14 @@ local function findVoidCaster(now)
     if activeVoidSlotKey ~= nil and math.abs(now - activeVoidFrame) <= 1 then
         for i = 0, count - 1 do
             local p = game:GetPlayer(i)
-            if hasSingularityCore(p) and getSlotKey(p) == activeVoidSlotKey then
-                return p
+            if p ~= nil and getSlotKey(p) == activeVoidSlotKey then
+                if hasSingularityCore(p) then
+                    return p
+                end
+                return nil
             end
         end
+        return nil
     end
     for i = 0, count - 1 do
         local p = game:GetPlayer(i)
@@ -496,7 +508,7 @@ local function onPostNewRoom()
 end
 
 local function onPreUseVoid(_, _itemId, _rng, player)
-    if hasSingularityCore(player) then
+    if player ~= nil and not isPuppetPlayer(player) then
         activeVoidSlotKey = getSlotKey(player)
         activeVoidFrame = getFrameCount()
     end

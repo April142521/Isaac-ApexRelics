@@ -24,6 +24,7 @@ local ignoredItemDepth = 0
 local ignoredItemFrame = -1
 local isMirroring = false
 local isAscending = false
+local suppressAscension = false
 
 local flipDepth = 0
 local flipFrame = -1
@@ -67,6 +68,7 @@ local function resetRuntimeCaches()
     ignoredItemFrame = -1
     isMirroring = false
     isAscending = false
+    suppressAscension = false
     flipDepth = 0
     flipFrame = -1
     flipQ5Snapshot = nil
@@ -636,7 +638,7 @@ local function consumeCachedPoolForPickup(pickup)
 end
 
 local function onPostPickupInit(_, pickup)
-    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+    if suppressAscension or not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
         return
     end
     if isFlipActive() then
@@ -840,6 +842,19 @@ local function unregisterCallbacks(mod)
     mod:RemoveCallback(ModCallbacks.MC_POST_ADD_COLLECTIBLE, onPostAddCollectible)
     mod:RemoveCallback(ModCallbacks.MC_PRE_USE_ITEM, onPreUseItem)
     mod:RemoveCallback(ModCallbacks.MC_USE_ITEM, onUseItem)
+end
+
+function PoolManager.WithSuppressedAscension(fn)
+    if type(fn) ~= "function" then
+        return
+    end
+    local prev = suppressAscension
+    suppressAscension = true
+    local ok, err = pcall(fn)
+    suppressAscension = prev
+    if not ok then
+        error(err)
+    end
 end
 
 function PoolManager.Init(mod, hooks)

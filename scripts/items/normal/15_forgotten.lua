@@ -30,7 +30,6 @@ local SKELETON_BONE_DMG_MULT = 0.85
 local MAX_DEFLECTED_BONES = 2
 
 local SOUL_VOLLEY_DEBOUNCE = 6
-local SOUL_FALLBACK_CADENCE = 18
 local SOUL_TEAR_DMG_MULT = 0.75
 
 local modRef = nil
@@ -44,6 +43,8 @@ local lastSwitchFrame = {}
 local resonanceState = {}
 local lastSkeletonSwingFrame = {}
 local lastSoulAssistFrame = {}
+local prevKnifeSwinging = {}
+local prevKnifeFlying = {}
 local inResonanceWave = false
 local inAutoBone = false
 
@@ -390,6 +391,8 @@ local function onPostGameStarted()
     resonanceState = {}
     lastSkeletonSwingFrame = {}
     lastSoulAssistFrame = {}
+    prevKnifeSwinging = {}
+    prevKnifeFlying = {}
     inResonanceWave = false
     inAutoBone = false
 end
@@ -397,9 +400,17 @@ end
 local function onPostNewRoom()
     lastSkeletonSwingFrame = {}
     lastSoulAssistFrame = {}
+    prevKnifeSwinging = {}
+    prevKnifeFlying = {}
 end
 
-local function onPostFireBoneClub(_, knife)
+local function isBoneClubVariant(variant)
+    local boneClub = (KnifeVariant ~= nil and KnifeVariant.BONE_CLUB) or 1
+    local boneScythe = (KnifeVariant ~= nil and KnifeVariant.BONE_SCYTHE) or 2
+    return variant == boneClub or variant == boneScythe
+end
+
+local function triggerSoulVolleyForClub(knife)
     if knife == nil then
         return
     end
@@ -412,6 +423,46 @@ local function onPostFireBoneClub(_, knife)
         return
     end
     fireOverheadSoulVolley(owner, getSlotKey(owner), getFrameCount())
+end
+
+local function onPostFireBoneClub(_, knife)
+    triggerSoulVolleyForClub(knife)
+end
+
+local function onPostKnifeInit(_, knife)
+    if knife == nil or not isBoneClubVariant(knife.Variant) then
+        return
+    end
+    local hitboxSub = (KnifeSubType ~= nil and KnifeSubType.CLUB_HITBOX) or 4
+    if knife.SubType == hitboxSub then
+        triggerSoulVolleyForClub(knife)
+    end
+end
+
+local function onPostKnifeUpdate(_, knife)
+    if knife == nil or not isBoneClubVariant(knife.Variant) then
+        return
+    end
+    local kKey = getUtils().GetEntityKey(knife)
+    local swinging = false
+    if type(knife.GetIsSwinging) == "function" then
+        local okSw, sw = pcall(knife.GetIsSwinging, knife)
+        swinging = okSw and sw == true
+    end
+    local flying = false
+    if type(knife.IsFlying) == "function" then
+        local okFl, fl = pcall(knife.IsFlying, knife)
+        flying = okFl and fl == true
+    end
+
+    local wasSwinging = prevKnifeSwinging[kKey] == true
+    local wasFlying = prevKnifeFlying[kKey] == true
+    prevKnifeSwinging[kKey] = swinging
+    prevKnifeFlying[kKey] = flying
+
+    if (swinging and not wasSwinging) or (flying and not wasFlying) then
+        triggerSoulVolleyForClub(knife)
+    end
 end
 
 local function onPostPeffectUpdate(_, player)
@@ -445,21 +496,9 @@ local function onPostPeffectUpdate(_, player)
         refreshDamageAndTears(player)
     end
 
-    -- Inactive half autonomous co-combat
+    -- Inactive half autonomous co-combat (Forgotten swings/throws handled via MC_POST_KNIFE_UPDATE / MC_POST_KNIFE_INIT)
     if isSoul then
         runDormantSkeletonAssist(player, slotKey, now)
-    elseif isForgotten then
-        if type(player.GetFireDirection) == "function" then
-            local okDir, fireDir = pcall(player.GetFireDirection, player)
-            if okDir and type(fireDir) == "number" and fireDir >= 0 then
-                if now >= (lastSoulAssistFrame[slotKey] or -999) + SOUL_FALLBACK_CADENCE then
-                    local foes = snapshotHostileEnemies()
-                    if #foes > 0 then
-                        fireOverheadSoulVolley(player, slotKey, now)
-                    end
-                end
-            end
-        end
     end
 end
 
@@ -488,6 +527,12 @@ local function unregisterCallbacks(mod)
     if hasCallback("MC_POST_FIRE_BONE_CLUB") then
         mod:RemoveCallback(ModCallbacks.MC_POST_FIRE_BONE_CLUB, onPostFireBoneClub)
     end
+    if hasCallback("MC_POST_KNIFE_INIT") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_KNIFE_INIT, onPostKnifeInit)
+    end
+    if hasCallback("MC_POST_KNIFE_UPDATE") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_KNIFE_UPDATE, onPostKnifeUpdate)
+    end
     mod:RemoveCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     mod:RemoveCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)
 end
@@ -508,6 +553,8 @@ function MarrowResonance.Init(mod, ctx)
     resonanceState = {}
     lastSkeletonSwingFrame = {}
     lastSoulAssistFrame = {}
+    prevKnifeSwinging = {}
+    prevKnifeFlying = {}
     inResonanceWave = false
     inAutoBone = false
 
@@ -519,6 +566,12 @@ function MarrowResonance.Init(mod, ctx)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     if hasCallback("MC_POST_FIRE_BONE_CLUB") then
         modRef:AddCallback(ModCallbacks.MC_POST_FIRE_BONE_CLUB, onPostFireBoneClub)
+    end
+    if hasCallback("MC_POST_KNIFE_INIT") then
+        modRef:AddCallback(ModCallbacks.MC_POST_KNIFE_INIT, onPostKnifeInit)
+    end
+    if hasCallback("MC_POST_KNIFE_UPDATE") then
+        modRef:AddCallback(ModCallbacks.MC_POST_KNIFE_UPDATE, onPostKnifeUpdate)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     modRef:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)

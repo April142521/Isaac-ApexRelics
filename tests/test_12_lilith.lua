@@ -56,18 +56,27 @@ return {
         end
         assert(rData.pendingEchoStacks == 4, "Expected pendingEchoStacks capped at 4")
 
-        -- Enter Room B: promotes pending -> active and calls AddCollectibleEffect(BOX_OF_FRIENDS, false, 4)
+        -- Enter Room B: promotes pending -> active, applies Box of Friends echo, and triggers CACHE_FAMILIARS
+        local familiarCacheCount = 0
+        mod:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, function(_, p, flag)
+            if p == lilith and flag == CacheFlag.CACHE_FAMILIARS then
+                familiarCacheCount = familiarCacheCount + 1
+            end
+        end)
         T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
         assert(rData.pendingEchoStacks == 0)
         assert(rData.activeEchoStacks == 4)
         assert(lilith:GetEffects():GetCollectibleEffectNum(CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS) == 4,
             "Expected 4 Box of Friends echo effects applied in Room B")
+        assert(familiarCacheCount >= 1, "Echo promotion must evaluate CACHE_FAMILIARS so duplicated familiars spawn immediately")
 
-        -- Save & Continue mid-Room B preserves activeEchoStacks
+        -- Save & Continue mid-Room B preserves activeEchoStacks and invalidates cached familiar multipliers
         T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
         local savedJson = Isaac.LoadModData(mod)
         local _, _, Reg2, Save2 = setupLilith(savedJson)
         local restored = T.CreatePlayer(PlayerType.PLAYER_LILITH, { controllerIndex = 0 })
+        local restoredFam = T.SpawnFamiliar(FamiliarVariant.INCUBUS, 0, Vector(300, 260), restored)
+        restoredFam._cachedMultiplier = 1.0 -- stale pre-continue cached value
         restored:AddCollectible(Reg2.GetByKey("lilith").itemId, 0, false)
         T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
@@ -76,6 +85,8 @@ return {
         assert(rData2.activeEchoStacks == 4, "activeEchoStacks must survive Save & Continue")
         assert(restored:GetEffects():GetCollectibleEffectNum(CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS) == 4,
             "Room B echo effect must be restored after Save & Continue")
+        assert(approxEqual(restoredFam:GetMultiplier(), 1.35),
+            "Continue reconcile must invalidate cached familiar multipliers so 1.35x applies immediately")
 
         -- Enter Room C without reusing Box of Friends: echo expires (no infinite chaining)
         restored:GetEffects():RemoveCollectibleEffect(CollectibleType.COLLECTIBLE_BOX_OF_FRIENDS, 4)

@@ -44,6 +44,7 @@ local inEqualizeRefresh = false
 local lastChainTick = {}
 local rawBaseStats = {}
 local appliedBonus = {}
+local lastEqualizedPeer = {}
 local lastHurtRetaliateFrame = {}
 local retaliateUntil = {}
 local chainNodeSprite = nil
@@ -236,6 +237,7 @@ local function onPostGameStarted()
     lastChainTick = {}
     rawBaseStats = {}
     appliedBonus = {}
+    lastEqualizedPeer = {}
     lastHurtRetaliateFrame = {}
     retaliateUntil = {}
 end
@@ -318,17 +320,17 @@ local function onPostPeffectUpdate(_, player)
         end
     end
 
-    -- Non-recursive cache sync: refresh only when this twin's desired equalization delta shifted
+    -- Non-recursive cache sync: only re-evaluate when our snapshot is missing or peer's raw stats shifted.
+    -- Never subtract appliedBonus from post-pipeline player.Damage/MaxFireDelay (prevents 60-FPS loop on -0.75 clamp or late hooks).
     if not inEqualizeRefresh and CacheFlag ~= nil then
         local selfKey = utils.GetEntityKey(player)
-        local applied = appliedBonus[selfKey] or { damage = 0, tps = 0 }
-        local selfRawDmg = math.max(0, (isFinite(player.Damage) and player.Damage or 3.5) - (applied.damage or 0))
-        local selfRawTps = math.max(0, delayToTps(player.MaxFireDelay) - (applied.tps or 0))
+        local raw = rawBaseStats[selfKey]
+        local peerSnap = lastEqualizedPeer[selfKey]
         local otherRawDmg, otherRawTps = getEstimatedRawStats(otherTwin)
-        local desiredDmg = math.max(0, (otherRawDmg - selfRawDmg) * EQUALIZE_RATIO)
-        local desiredTps = math.max(0, (otherRawTps - selfRawTps) * EQUALIZE_RATIO)
-        if math.abs(desiredDmg - (applied.damage or 0)) > EQUALIZE_EPS
-            or math.abs(desiredTps - (applied.tps or 0)) > EQUALIZE_EPS then
+        local needsEval = (raw == nil or peerSnap == nil)
+            or (math.abs(otherRawDmg - (peerSnap.otherDmg or -1)) > EQUALIZE_EPS)
+            or (math.abs(otherRawTps - (peerSnap.otherTps or -1)) > EQUALIZE_EPS)
+        if needsEval then
             if type(player.AddCacheFlags) == "function" and type(player.EvaluateItems) == "function" then
                 inEqualizeRefresh = true
                 player:AddCacheFlags(CacheFlag.CACHE_DAMAGE | CacheFlag.CACHE_FIREDELAY)
@@ -352,14 +354,17 @@ local function onEvaluateCache(_, player, cacheFlag)
     local selfKey = utils.GetEntityKey(player)
     local raw = rawBaseStats[selfKey] or {}
     local applied = appliedBonus[selfKey] or { damage = 0, tps = 0 }
+    local peerSnap = lastEqualizedPeer[selfKey] or {}
     rawBaseStats[selfKey] = raw
     appliedBonus[selfKey] = applied
+    lastEqualizedPeer[selfKey] = peerSnap
 
     -- Never call otherTwin:EvaluateItems() here; read otherTwin's non-recursive raw snapshot only.
     if cacheFlag == CacheFlag.CACHE_DAMAGE then
         local selfRawDmg = math.max(0, isFinite(player.Damage) and player.Damage or 3.5)
         raw.damage = selfRawDmg
         local otherRawDmg = getEstimatedRawStats(otherTwin)
+        peerSnap.otherDmg = otherRawDmg
         local delta = math.max(0, (otherRawDmg - selfRawDmg) * EQUALIZE_RATIO)
         applied.damage = delta
         if delta > 0 then
@@ -369,11 +374,13 @@ local function onEvaluateCache(_, player, cacheFlag)
         local selfRawTps = delayToTps(player.MaxFireDelay)
         raw.tps = selfRawTps
         local _, otherRawTps = getEstimatedRawStats(otherTwin)
+        peerSnap.otherTps = otherRawTps
         local deltaTps = math.max(0, (otherRawTps - selfRawTps) * EQUALIZE_RATIO)
-        applied.tps = deltaTps
         if deltaTps > 0 then
             utils.AddFlatTears(player, deltaTps)
         end
+        -- Store actual post-clamp TPS delta (respecting -0.75 MaxFireDelay floor).
+        applied.tps = math.max(0, delayToTps(player.MaxFireDelay) - selfRawTps)
     end
 end
 
@@ -387,6 +394,21 @@ local function onEntityTakeDmg(_, entity, amount, flags)
     end
     if not isFinite(amount) or amount <= 0 or isFakeDamage(flags) then
         return nil
+    end
+    -- Only check pre-hit i-frames on the MC_ENTITY_TAKE_DMG fallback; MC_POST_ENTITY_TAKE_DMG fires after real damage already started i-frames.
+    if not hasCallback("MC_POST_ENTITY_TAKE_DMG") then
+        if type(player.IsInvincible) == "function" then
+            local okInv, inv = pcall(player.IsInvincible, player)
+            if okInv and inv == true then
+                return nil
+            end
+        end
+        if type(player.GetDamageCooldown) == "function" then
+            local okCd, cd = pcall(player.GetDamageCooldown, player)
+            if okCd and isFinite(cd) and cd > 0 then
+                return nil
+            end
+        end
     end
 
     local now = getFrameCount()
@@ -541,7 +563,11 @@ local function unregisterCallbacks(mod)
     end
     mod:RemoveCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     mod:RemoveCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)
-    mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
+        mod:RemoveCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    else
+        mod:RemoveCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg)
+    end
     mod:RemoveCallback(ModCallbacks.MC_POST_FIRE_TEAR, onPostFireTear)
     mod:RemoveCallback(ModCallbacks.MC_POST_RENDER, onPostRender)
 end
@@ -563,6 +589,7 @@ function TwinboundKnot.Init(mod, ctx)
     lastChainTick = {}
     rawBaseStats = {}
     appliedBonus = {}
+    lastEqualizedPeer = {}
     lastHurtRetaliateFrame = {}
     retaliateUntil = {}
     chainNodeSprite = nil
@@ -578,7 +605,11 @@ function TwinboundKnot.Init(mod, ctx)
     end
     modRef:AddCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, onPostPeffectUpdate)
     modRef:AddCallback(ModCallbacks.MC_EVALUATE_CACHE, onEvaluateCache)
-    modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg, EntityType.ENTITY_PLAYER)
+    if hasCallback("MC_POST_ENTITY_TAKE_DMG") then
+        modRef:AddCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, onEntityTakeDmg, EntityType.ENTITY_PLAYER)
+    else
+        modRef:AddCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, onEntityTakeDmg, EntityType.ENTITY_PLAYER)
+    end
     modRef:AddCallback(ModCallbacks.MC_POST_FIRE_TEAR, onPostFireTear)
     modRef:AddCallback(ModCallbacks.MC_POST_RENDER, onPostRender)
 end

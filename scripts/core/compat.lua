@@ -415,6 +415,90 @@ function Compat.GetProfile()
     return "1.0.12e"
 end
 
+function Compat.GetInnateCollectibleCount(player, itemId, groupKey)
+    if player == nil or type(itemId) ~= "number" or itemId <= 0 then
+        return 0
+    end
+    if type(player.GetInnateCollectibleCount) == "function" then
+        local ok, count
+        if type(groupKey) == "string" and groupKey ~= "" then
+            ok, count = pcall(player.GetInnateCollectibleCount, player, itemId, groupKey)
+        else
+            ok, count = pcall(player.GetInnateCollectibleCount, player, itemId)
+        end
+        if ok and type(count) == "number" then
+            return math.max(0, math.floor(count))
+        end
+    end
+    if type(player.GetCollectibleNum) == "function" then
+        local okTotal, total = pcall(player.GetCollectibleNum, player, itemId, false, false)
+        local okReal, real = pcall(player.GetCollectibleNum, player, itemId, false, true)
+        if okTotal and okReal and type(total) == "number" and type(real) == "number" then
+            return math.max(0, math.floor(total - real))
+        end
+    end
+    return 0
+end
+
+function Compat.AddInnateCollectible(player, itemId, amount, groupKey)
+    if player == nil or type(itemId) ~= "number" or itemId <= 0 then
+        return false
+    end
+    local count = (type(amount) == "number") and math.floor(amount) or 1
+    if count <= 0 then
+        return false
+    end
+    if type(player.RemoveInnateCollectible) == "function" and type(player.AddInnateCollectible) == "function" then
+        local ok = pcall(player.AddInnateCollectible, player, itemId, count, groupKey, -1, false)
+        if ok then
+            return true
+        end
+        local okFallback = pcall(player.AddInnateCollectible, player, itemId, count)
+        return okFallback == true
+    elseif type(player.AddInnateCollectible) == "function" then
+        local ok = pcall(player.AddInnateCollectible, player, itemId, count)
+        return ok == true
+    elseif type(player.AddCollectible) == "function" then
+        local ok = pcall(player.AddCollectible, player, itemId, 0, false)
+        return ok == true
+    end
+    return false
+end
+
+function Compat.RemoveInnateCollectible(player, itemId, amount, groupKey)
+    if player == nil or type(itemId) ~= "number" or itemId <= 0 then
+        return false
+    end
+    local req = (type(amount) == "number") and math.floor(amount) or 1
+    if req <= 0 then
+        return false
+    end
+    -- Query real engine innate count first so 1.0.12e NEVER inserts a negative spoof entry.
+    local cur = Compat.GetInnateCollectibleCount(player, itemId, groupKey)
+    if cur <= 0 then
+        return false
+    end
+    local toRemove = math.min(req, cur)
+    if type(player.RemoveInnateCollectible) == "function" then
+        local ok
+        if type(groupKey) == "string" and groupKey ~= "" then
+            ok = pcall(player.RemoveInnateCollectible, player, itemId, toRemove, groupKey)
+        else
+            ok = pcall(player.RemoveInnateCollectible, player, itemId, toRemove)
+        end
+        if ok then
+            return true
+        end
+    elseif type(player.AddInnateCollectible) == "function" then
+        local ok = pcall(player.AddInnateCollectible, player, itemId, -toRemove)
+        return ok == true
+    elseif type(player.RemoveCollectible) == "function" then
+        local ok = pcall(player.RemoveCollectible, player, itemId)
+        return ok == true
+    end
+    return false
+end
+
 function Compat.GetItemQuality(itemId)
     if type(itemId) ~= "number" or itemId <= 0 then
         return 0

@@ -138,6 +138,9 @@ local function getOrInitRelicData(player)
     else
         data.seraphimCount = math.min(MAX_SERAPHIM, math.floor(data.seraphimCount))
     end
+    if type(data.doubledWispSeeds) ~= "table" then
+        data.doubledWispSeeds = {}
+    end
     return data
 end
 
@@ -175,18 +178,31 @@ local function doubleWispHpOnce(wisp)
     if not hasCodex(owner) then
         return
     end
+    -- Do not latch prematurely if MC_FAMILIAR_INIT fires before engine populates MaxHitPoints > 0.
+    if not isFinite(wisp.MaxHitPoints) or wisp.MaxHitPoints <= 0 then
+        return
+    end
     local wKey = utils.GetEntityKey(wisp)
+    local seedKey = (wisp.InitSeed ~= nil) and tostring(wisp.InitSeed) or nil
+    local rData = getOrInitRelicData(owner)
     local data = getEntityData(wisp)
-    if doubledWisps[wKey] or (data ~= nil and data.ApexWispDoubled == true) then
+    if doubledWisps[wKey]
+        or (data ~= nil and data.ApexWispDoubled == true)
+        or (seedKey ~= nil and rData.doubledWispSeeds[seedKey] == true) then
+        doubledWisps[wKey] = true
+        if data ~= nil then
+            data.ApexWispDoubled = true
+        end
         return
     end
     doubledWisps[wKey] = true
     if data ~= nil then
         data.ApexWispDoubled = true
     end
-    if isFinite(wisp.MaxHitPoints) and wisp.MaxHitPoints > 0 then
-        wisp.MaxHitPoints = wisp.MaxHitPoints * 2.0
+    if seedKey ~= nil then
+        rData.doubledWispSeeds[seedKey] = true
     end
+    wisp.MaxHitPoints = wisp.MaxHitPoints * 2.0
     if isFinite(wisp.HitPoints) and wisp.HitPoints > 0 then
         wisp.HitPoints = wisp.HitPoints * 2.0
     end
@@ -199,6 +215,7 @@ local function sweepHolderWisps(player)
     local utils = getUtils()
     local wisps = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, getWispVariant()) or {}
     local owned = {}
+    local aliveSeeds = {}
     for i = 1, #wisps do
         local w = wisps[i]
         if w ~= nil and (type(w.Exists) ~= "function" or w:Exists()) then
@@ -208,9 +225,19 @@ local function sweepHolderWisps(player)
                 local owner = utils.ResolveOwnerPlayer(w)
                 if isSameEntity(owner, player) then
                     doubleWispHpOnce(w)
+                    if w.InitSeed ~= nil then
+                        aliveSeeds[tostring(w.InitSeed)] = true
+                    end
                     owned[#owned + 1] = w
                 end
             end
+        end
+    end
+    -- Prune dead wisp InitSeeds from persisted doubledWispSeeds to keep save payload bounded.
+    local rData = getOrInitRelicData(player)
+    for sk in pairs(rData.doubledWispSeeds) do
+        if not aliveSeeds[sk] then
+            rData.doubledWispSeeds[sk] = nil
         end
     end
     return owned
@@ -326,13 +353,25 @@ local function computeSeraphPositions(player, count, frame)
     return out
 end
 
-local function handleWispShatter(entity)
+local function handleWispShatter(entity, fromKill)
     if entity == nil or entity.Type ~= EntityType.ENTITY_FAMILIAR or entity.Variant ~= getWispVariant() then
         return
     end
     local now = getFrameCount()
     if roomTransitioning or (transitionClearFrame >= 0 and now <= transitionClearFrame) then
         return
+    end
+
+    -- Non-lethal removals (room/run unload, 1-room temp wisp expiry) must NOT trigger combat shatter.
+    if not fromKill then
+        local lethal = (isFinite(entity.HitPoints) and entity.HitPoints <= 0)
+        if not lethal and type(entity.IsDead) == "function" then
+            local okDead, dead = pcall(entity.IsDead, entity)
+            lethal = okDead and dead == true
+        end
+        if not lethal then
+            return
+        end
     end
 
     local utils = getUtils()
@@ -354,6 +393,7 @@ local function handleWispShatter(entity)
     shatteredWisps[wKey] = true
 
     -- Retaliation homing Sacred Light Beam against attacker or nearest hostile foe
+    -- Visual LIGHT_BEAM sets CollisionDamage = 0 so damage is strictly a single controlled 2.5x TakeDamage.
     local foes = snapshotHostileEnemies()
     local wPos = entity.Position or owner.Position or Vector(320, 280)
     local target = findEnemyByKey(lastWispAttackerKey[wKey], foes) or findNearestEnemy(wPos, foes)
@@ -368,11 +408,8 @@ local function handleWispShatter(entity)
             local okBeam, beam = pcall(EntityLaser.ShootAngle, beamVar, wPos, angle, 12, Vector(0, 0), owner)
             if okBeam and beam ~= nil then
                 beam.DisableFollowParent = true
-                beam.CollisionDamage = baseDmg * SHATTER_DMG_MULT
+                beam.CollisionDamage = 0
             end
-        end
-        if EffectVariant ~= nil and EffectVariant.CRACK_THE_SKY ~= nil and Isaac ~= nil and type(Isaac.Spawn) == "function" then
-            pcall(Isaac.Spawn, EntityType.ENTITY_EFFECT, EffectVariant.CRACK_THE_SKY, 0, target.Position, Vector(0, 0), owner)
         end
         inSeraphimStrike = true
         pcall(target.TakeDamage, target, baseDmg * SHATTER_DMG_MULT, 0, makeEntityRef(owner), 0)
@@ -442,6 +479,16 @@ local function onPreChangeRoom()
     transitionClearFrame = getFrameCount() + 2
 end
 
+local function onPreRoomExit()
+    roomTransitioning = true
+    transitionClearFrame = getFrameCount() + 2
+end
+
+local function onPreGameExit()
+    roomTransitioning = true
+    transitionClearFrame = getFrameCount() + 2
+end
+
 local function onPostNewLevel()
     roomTransitioning = true
     transitionClearFrame = getFrameCount() + 2
@@ -494,11 +541,11 @@ local function onEntityTakeDmg(_, entity, _amount, _flags, source)
 end
 
 local function onPostEntityKill(_, entity)
-    handleWispShatter(entity)
+    handleWispShatter(entity, true)
 end
 
 local function onPostEntityRemove(_, entity)
-    handleWispShatter(entity)
+    handleWispShatter(entity, false)
 end
 
 local function onPostPeffectUpdate(_, player)
@@ -655,6 +702,10 @@ local function unregisterCallbacks(mod)
     if hasCallback("MC_PRE_CHANGE_ROOM") then
         mod:RemoveCallback(ModCallbacks.MC_PRE_CHANGE_ROOM, onPreChangeRoom)
     end
+    if hasCallback("MC_PRE_ROOM_EXIT") then
+        mod:RemoveCallback(ModCallbacks.MC_PRE_ROOM_EXIT, onPreRoomExit)
+    end
+    mod:RemoveCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
     mod:RemoveCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     if hasCallback("MC_POST_ADD_COLLECTIBLE") then
@@ -703,6 +754,10 @@ function CodexOfSeraphim.Init(mod, ctx)
     if hasCallback("MC_PRE_CHANGE_ROOM") then
         modRef:AddCallback(ModCallbacks.MC_PRE_CHANGE_ROOM, onPreChangeRoom)
     end
+    if hasCallback("MC_PRE_ROOM_EXIT") then
+        modRef:AddCallback(ModCallbacks.MC_PRE_ROOM_EXIT, onPreRoomExit)
+    end
+    modRef:AddCallback(ModCallbacks.MC_PRE_GAME_EXIT, onPreGameExit)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_LEVEL, onPostNewLevel)
     modRef:AddCallback(ModCallbacks.MC_POST_NEW_ROOM, onPostNewRoom)
     if hasCallback("MC_POST_ADD_COLLECTIBLE") then

@@ -51,6 +51,26 @@ return {
         -- Newly spawned wisp doubles once on MC_FAMILIAR_INIT
         local fresh = bethany:AddWisp(CollectibleType.COLLECTIBLE_BOOK_OF_VIRTUES, Vector(330, 280), true)
         assert(fresh.MaxHitPoints == 8 and fresh.HitPoints == 8, "New wisp HP must double on spawn")
+
+        -- Wisp with uninitialized MaxHitPoints == 0 during MC_FAMILIAR_INIT must NOT latch prematurely
+        local delayed = T.SpawnFamiliar(FamiliarVariant.WISP, CollectibleType.COLLECTIBLE_BOOK_OF_VIRTUES, Vector(350, 280), bethany, { maxHp = 0, hp = 0 })
+        delayed.MaxHitPoints = 4
+        delayed.HitPoints = 4
+        T.AdvanceFrames(15)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, bethany)
+        assert(delayed.MaxHitPoints == 8 and delayed.HitPoints == 8,
+            "Wisp initialized with 0 HP during MC_FAMILIAR_INIT must double once HP becomes > 0")
+
+        -- Save & Continue must NEVER re-double surviving wisps from 8 -> 16
+        local savedSeed = fresh.InitSeed
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        fresh._data = {} -- GetData wipes on Continue while engine preserves HP=8 and InitSeed
+        fresh.InitSeed = savedSeed
+        T.AdvanceFrames(15)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, bethany)
+        assert(fresh.MaxHitPoints == 8 and fresh.HitPoints == 8,
+            "Surviving wisp must NOT re-double from 8 to 16 after Save & Continue, got " .. tostring(fresh.MaxHitPoints))
     end,
 
     test_combat_shatter_fires_retaliation_beam_and_splits_without_infinite_loop = function()
@@ -80,6 +100,11 @@ return {
 
         assert(approxEqual(attacker.HitPoints, 60 - 10.0),
             "Retaliation beam must deal player.Damage * 2.5 to attacker, got HP=" .. tostring(attacker.HitPoints))
+        assert(#Isaac.FindByType(EntityType.ENTITY_EFFECT, EffectVariant.CRACK_THE_SKY) == 0,
+            "Shatter must not triple-stack damaging CRACK_THE_SKY on top of controlled TakeDamage")
+        local beams = Isaac.FindByType(EntityType.ENTITY_LASER, LaserVariant.LIGHT_BEAM)
+        assert(#beams >= 1 and beams[#beams].CollisionDamage == 0,
+            "Visual retaliation LIGHT_BEAM must set CollisionDamage = 0 so damage is not triple-stacked")
 
         -- Verify 1 split wisp spawned and tagged ApexSplitWisp
         local wisps = Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.WISP)
@@ -120,6 +145,28 @@ return {
         assert(foe.HitPoints == 50, "Room transition wisp removal must deal ZERO retaliation damage")
         assert(#Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.WISP) == 0,
             "Room transition wisp removal must trigger ZERO splits")
+
+        -- Reset transition flag, then test MC_PRE_ROOM_EXIT, MC_PRE_GAME_EXIT, and non-lethal removal (HitPoints > 0)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+        local w2 = bethany:AddWisp(CollectibleType.COLLECTIBLE_BOOK_OF_VIRTUES, Vector(340, 280), true)
+        T.TriggerPreRoomExit()
+        w2:Remove()
+        assert(foe.HitPoints == 50 and #Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.WISP) == 0,
+            "MC_PRE_ROOM_EXIT removal must trigger ZERO retaliation and ZERO splits")
+
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+        local w3 = bethany:AddWisp(CollectibleType.COLLECTIBLE_BOOK_OF_VIRTUES, Vector(340, 280), true)
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        w3:Remove()
+        assert(foe.HitPoints == 50 and #Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.WISP) == 0,
+            "MC_PRE_GAME_EXIT removal must trigger ZERO retaliation and ZERO splits")
+
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+        local w4 = bethany:AddWisp(CollectibleType.COLLECTIBLE_BOOK_OF_VIRTUES, Vector(340, 280), true)
+        -- Healthy wisp removed without dying (e.g. 1-room temp wisp expiry) -> HitPoints > 0
+        w4:Remove()
+        assert(foe.HitPoints == 50 and #Isaac.FindByType(EntityType.ENTITY_FAMILIAR, FamiliarVariant.WISP) == 0,
+            "Non-lethal wisp removal (HitPoints > 0) must trigger ZERO retaliation and ZERO splits")
     end,
 
     test_eight_wisps_fuse_into_seraphim_grand_wisp_without_shatter_and_shield_fires_spells = function()

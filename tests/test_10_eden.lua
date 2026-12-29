@@ -19,9 +19,12 @@ local function registerTestPassives()
     T.RegisterCollectibleConfig(201, { Name = "Test Q1 Epsilon", Type = ItemType.ITEM_PASSIVE, Quality = 1 })
     T.RegisterCollectibleConfig(202, { Name = "Test Q2 Zeta", Type = ItemType.ITEM_PASSIVE, Quality = 2 })
     T.RegisterCollectibleConfig(203, { Name = "Test Q0 Eta", Type = ItemType.ITEM_PASSIVE, Quality = 0 })
-    -- Active and quest items (must be excluded from compilation)
+    -- Active, quest, hidden, locked, and TAG_NO_EDEN items (must ALL be excluded from compilation)
     T.RegisterCollectibleConfig(301, { Name = "Test Active", Type = ItemType.ITEM_ACTIVE, Quality = 4 })
     T.RegisterCollectibleConfig(302, { Name = "Test Quest", Type = ItemType.ITEM_PASSIVE, Quality = 4, Tags = ItemConfig.TAG_QUEST })
+    T.RegisterCollectibleConfig(656, { Name = "Damocles Passive", Type = ItemType.ITEM_PASSIVE, Quality = 4, Hidden = true })
+    T.RegisterCollectibleConfig(303, { Name = "Locked Q4", Type = ItemType.ITEM_PASSIVE, Quality = 4, Available = false })
+    T.RegisterCollectibleConfig(304, { Name = "No Eden Q4", Type = ItemType.ITEM_PASSIVE, Quality = 4, Tags = ItemConfig.TAG_NO_EDEN })
     T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_BREAKFAST, { Name = "Breakfast", Type = ItemType.ITEM_PASSIVE, Quality = 1 })
 end
 
@@ -78,8 +81,16 @@ return {
         assert(not Registry.IsApexRelic(rData.compiledA) and not Registry.IsApexRelic(rData.compiledB))
         assert(rData.compiledA ~= 301 and rData.compiledB ~= 301, "Must not compile active items")
         assert(rData.compiledA ~= 302 and rData.compiledB ~= 302, "Must not compile quest items")
-        assert(eden:GetInnateCollectibleNum(rData.compiledA) == 1, "Expected 1 innate copy of compiledA")
-        assert(eden:GetInnateCollectibleNum(rData.compiledB) == 1, "Expected 1 innate copy of compiledB")
+        assert(Compat.GetInnateCollectibleCount(eden, rData.compiledA, "apex_eden") == 1, "Expected 1 innate copy of compiledA")
+        assert(Compat.GetInnateCollectibleCount(eden, rData.compiledB, "apex_eden") == 1, "Expected 1 innate copy of compiledB")
+
+        -- Hidden (Damocles Passive), locked, and TAG_NO_EDEN items must never be rolled across 30 seeds
+        for s = 1, 30 do
+            local a, b = PrimeSeed.RollFloorCompiledPair(eden, 700 + s)
+            assert(a ~= 656 and b ~= 656, "Must NEVER compile hidden COLLECTIBLE_DAMOCLES_PASSIVE (656)")
+            assert(a ~= 303 and b ~= 303, "Must NEVER compile locked item (IsAvailable == false)")
+            assert(a ~= 304 and b ~= 304, "Must NEVER compile TAG_NO_EDEN item")
+        end
 
         -- Room re-entry on the same floor must NOT re-roll compiled items
         local firstA, firstB = rData.compiledA, rData.compiledB
@@ -93,18 +104,33 @@ return {
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, eden)
 
         if rData.compiledA ~= firstA and rData.compiledB ~= firstA then
-            assert(eden:GetInnateCollectibleNum(firstA) == 0, "Old floor compiledA must be revoked")
+            assert(Compat.GetInnateCollectibleCount(eden, firstA, "apex_eden") == 0, "Old floor compiledA must be revoked")
         end
         if rData.compiledA ~= firstB and rData.compiledB ~= firstB then
-            assert(eden:GetInnateCollectibleNum(firstB) == 0, "Old floor compiledB must be revoked")
+            assert(Compat.GetInnateCollectibleCount(eden, firstB, "apex_eden") == 0, "Old floor compiledB must be revoked")
         end
-        assert(eden:GetInnateCollectibleNum(rData.compiledA) == 1)
-        assert(eden:GetInnateCollectibleNum(rData.compiledB) == 1)
+        assert(Compat.GetInnateCollectibleCount(eden, rData.compiledA, "apex_eden") == 1)
+        assert(Compat.GetInnateCollectibleCount(eden, rData.compiledB, "apex_eden") == 1)
         assert(PrimeSeed.Key == "eden")
+
+        -- Forget Me Now / 5-pip Dice Room (MC_POST_NEW_LEVEL on identical stage:stageType) must recompile & reset Boss choice
+        rData.bossChoiceResolved = true
+        local prevFloorKey = rData.compiledFloorKey
+        T.FireCallback(ModCallbacks.MC_POST_NEW_LEVEL)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, eden)
+        assert(rData.compiledFloorKey ~= prevFloorKey, "Same-stage Forget Me Now / 5-pip Dice must advance floorGen")
+        assert(rData.bossChoiceResolved == false, "Same-stage replay must re-enable Boss 3-choice")
+
+        -- Glowing Hourglass rollback to before picking up Prime Seed revokes innate items immediately
+        local curA, curB = rData.compiledA, rData.compiledB
+        eden:RemoveCollectible(def.itemId)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, eden)
+        assert(Compat.GetInnateCollectibleCount(eden, curA, "apex_eden") == 0, "Hourglass/loss of Prime Seed must revoke innate compiledA")
+        assert(Compat.GetInnateCollectibleCount(eden, curB, "apex_eden") == 0, "Hourglass/loss of Prime Seed must revoke innate compiledB")
     end,
 
     test_save_continue_reapplies_innate_items_once_without_stacking = function()
-        local mod, _, Registry, SaveManager = setupEden(nil)
+        local mod, Compat, Registry, SaveManager = setupEden(nil)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
         Game():GetLevel():SetStage(LevelStage.STAGE2_1, StageType.STAGETYPE_ORIGINAL)
 
@@ -115,32 +141,32 @@ return {
 
         local rData = SaveManager.GetRelicData(eden, "eden")
         local compA, compB = rData.compiledA, rData.compiledB
-        assert(eden:GetInnateCollectibleNum(compA) == 1 and eden:GetInnateCollectibleNum(compB) == 1)
+        assert(Compat.GetInnateCollectibleCount(eden, compA, "apex_eden") == 1 and Compat.GetInnateCollectibleCount(eden, compB, "apex_eden") == 1)
 
         -- Save & Continue (real order: MC_POST_NEW_ROOM -> MC_POST_GAME_STARTED(true) -> MC_POST_PEFFECT_UPDATE)
         T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
         local savedJson = Isaac.LoadModData(mod)
 
-        local _, _, Reg2, Save2 = setupEden(savedJson)
+        local _, Compat2, Reg2, Save2 = setupEden(savedJson)
         Game():GetLevel():SetStage(LevelStage.STAGE2_1, StageType.STAGETYPE_ORIGINAL)
         local restored = T.CreatePlayer(PlayerType.PLAYER_EDEN, { controllerIndex = 0 })
         restored:AddCollectible(Reg2.GetByKey("eden").itemId, 0, false)
         T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
-        assert(restored:GetInnateCollectibleNum(compA) == 0, "Mock continue must clear innate copies before reconcile")
+        assert(Compat2.GetInnateCollectibleCount(restored, compA, "apex_eden") == 0, "Mock continue must clear innate copies before reconcile")
 
         -- Multiple peffect ticks must re-apply exactly once (count == 1, never 2+)
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
-        assert(restored:GetInnateCollectibleNum(compA) == 1, "Expected exactly 1 restored innate copy of compA, got " .. tostring(restored:GetInnateCollectibleNum(compA)))
-        assert(restored:GetInnateCollectibleNum(compB) == 1, "Expected exactly 1 restored innate copy of compB, got " .. tostring(restored:GetInnateCollectibleNum(compB)))
+        assert(Compat2.GetInnateCollectibleCount(restored, compA, "apex_eden") == 1, "Expected exactly 1 restored innate copy of compA")
+        assert(Compat2.GetInnateCollectibleCount(restored, compB, "apex_eden") == 1, "Expected exactly 1 restored innate copy of compB")
         local restoredData = Save2.GetRelicData(restored, "eden")
         assert(restoredData.compiledA == compA and restoredData.compiledB == compB)
     end,
 
     test_boss_three_choice_keep_a_converts_innate_to_permanent_and_blocks_coop_thief = function()
-        local mod, _, Registry, SaveManager = setupEden(nil)
+        local mod, Compat, Registry, SaveManager = setupEden(nil)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
         Game():GetLevel():SetStage(LevelStage.STAGE2_2, StageType.STAGETYPE_ORIGINAL)
 
@@ -178,6 +204,11 @@ return {
             p._data = {}
         end
 
+        -- D6 / reroll morph MUST be blocked even when MC_PRE_PICKUP_MORPH fires with nil filter param (real REPENTOGON)
+        local morphRes = byChoice.keep_a:Morph(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BREAKFAST, false, true, false)
+        assert(morphRes == false and byChoice.keep_a.SubType == compA,
+            "Eden Boss choice pedestal must block MC_PRE_PICKUP_MORPH rerolls")
+
         -- Non-owner co-op player is blocked and leaves all 3 pedestals intact
         local thiefRes = T.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, PickupVariant.PICKUP_COLLECTIBLE, byChoice.keep_a, thief)
         assert(thiefRes == false, "Non-owner co-op player must be blocked")
@@ -188,10 +219,10 @@ return {
         assert(ownerRes == false, "Owner touch must handle atomically and return false")
         assert(not byChoice.keep_a:Exists() and not byChoice.keep_b:Exists() and not byChoice.reforge:Exists(),
             "All 3 choice pedestals must vanish immediately upon selection")
-        assert(eden:GetInnateCollectibleNum(compA) == 0, "Chosen compiledA innate copy must be revoked")
+        assert(Compat.GetInnateCollectibleCount(eden, compA, "apex_eden") == 0, "Chosen compiledA innate copy must be revoked")
         assert(eden:GetCollectibleNum(compA, true, true) == 1, "Chosen compiledA must be granted permanently")
         assert(eden:GetCollectibleNum(compA) == 1, "Total count of chosen item must be exactly 1 (no innate+real double)")
-        assert(eden:GetInnateCollectibleNum(compB) == 1, "Unchosen compiledB stays active until floor end")
+        assert(Compat.GetInnateCollectibleCount(eden, compB, "apex_eden") == 1, "Unchosen compiledB stays active until floor end")
         assert(rData.bossChoiceResolved == true)
 
         -- Floor transition keeps permanent compA while revoking temporary compB
@@ -200,7 +231,7 @@ return {
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, eden)
         assert(eden:GetCollectibleNum(compA, true, true) == 1, "Permanent compA must persist onto next floor")
         if rData.compiledA ~= compB and rData.compiledB ~= compB then
-            assert(eden:GetInnateCollectibleNum(compB) == 0, "Temporary compB must be revoked on next floor")
+            assert(Compat.GetInnateCollectibleCount(eden, compB, "apex_eden") == 0, "Temporary compB must be revoked on next floor")
         end
 
         -- Save & Continue preserves resolved state with clean JSON

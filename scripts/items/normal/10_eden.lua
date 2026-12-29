@@ -6,11 +6,14 @@
 -- pedestals (Keep A / Keep B / Reforge+ non-decreasing stat upgrade) persisted
 -- by tostring(InitSeed), locked to the owning player slot, and resolved atomically.
 
+local defaultCompat = require("scripts.core.compat")
 local defaultUtils = require("scripts.core.utils")
 
 local PrimeSeed = {
     Key = "eden",
 }
+
+local INNATE_GROUP_KEY = "apex_eden"
 
 local MAX_MOVE_SPEED = 2.0
 local RANGE_UNITS_PER_TILE = 40.0
@@ -35,9 +38,10 @@ local REFORGE_SURGES = {
 local STAT_KEYS = { "damage", "tps", "speed", "range", "luck" }
 
 local modRef = nil
-local CompatRef = nil
+local CompatRef = defaultCompat
 local RegistryRef = nil
 local SaveManagerRef = nil
+local PoolManagerRef = nil
 local UtilsRef = defaultUtils
 
 local gameStarted = false
@@ -53,6 +57,10 @@ end
 
 local function getUtils()
     return UtilsRef or defaultUtils
+end
+
+local function getCompat()
+    return CompatRef or defaultCompat
 end
 
 local function getGame()
@@ -115,12 +123,12 @@ local function getSlotKey(player)
     return "h:" .. tostring(getUtils().GetPtrHash(player))
 end
 
-local function getCurrentFloorKey()
+local function getCurrentFloorKey(floorGen)
     local game = getGame()
     local level = (game and type(game.GetLevel) == "function") and game:GetLevel() or nil
     local stage = (level and type(level.GetStage) == "function") and level:GetStage() or 1
     local stageType = (level and type(level.GetStageType) == "function") and level:GetStageType() or 0
-    return tostring(stage) .. ":" .. tostring(stageType)
+    return tostring(stage) .. ":" .. tostring(stageType) .. ":" .. tostring(floorGen or 0)
 end
 
 local function getStageNumber()
@@ -183,6 +191,11 @@ local function getOrInitRelicData(player)
     if type(data.bossPedestalsSpawned) ~= "boolean" then
         data.bossPedestalsSpawned = false
     end
+    if not isFinite(data.floorGen) or data.floorGen < 0 then
+        data.floorGen = 0
+    else
+        data.floorGen = math.floor(data.floorGen)
+    end
     return data
 end
 
@@ -201,37 +214,25 @@ local function getReforgeSig(bonuses)
 end
 
 local function getInnateNum(player, itemId)
-    if player == nil or type(itemId) ~= "number" or itemId <= 0 then
-        return 0
-    end
-    if type(player.GetInnateCollectibleNum) == "function" then
-        local ok, n = pcall(player.GetInnateCollectibleNum, player, itemId)
-        if ok and isFinite(n) then
-            return n
-        end
-    end
-    return 0
+    return getCompat().GetInnateCollectibleCount(player, itemId, INNATE_GROUP_KEY)
 end
 
 local function grantInnate(player, itemId)
-    if player == nil or type(itemId) ~= "number" or itemId <= 0 then
-        return
-    end
-    if type(player.AddInnateCollectible) == "function" then
-        pcall(player.AddInnateCollectible, player, itemId, 1)
-    elseif type(player.AddCollectible) == "function" then
-        pcall(player.AddCollectible, player, itemId, 0, false)
-    end
+    getCompat().AddInnateCollectible(player, itemId, 1, INNATE_GROUP_KEY)
 end
 
 local function revokeInnate(player, itemId)
-    if player == nil or type(itemId) ~= "number" or itemId <= 0 then
+    getCompat().RemoveInnateCollectible(player, itemId, 1, INNATE_GROUP_KEY)
+end
+
+local function revokeTrackedInnates(player, entKey)
+    local currentApplied = appliedInnateIds[entKey]
+    if type(currentApplied) ~= "table" then
         return
     end
-    if type(player.AddInnateCollectible) == "function" then
-        pcall(player.AddInnateCollectible, player, itemId, -1)
-    elseif type(player.RemoveCollectible) == "function" then
-        pcall(player.RemoveCollectible, player, itemId)
+    for id in pairs(currentApplied) do
+        revokeInnate(player, id)
+        currentApplied[id] = nil
     end
 end
 
@@ -258,7 +259,7 @@ local function reconcileInnateItems(player)
     -- Revoke any innate items no longer desired (floor change, keep choice, or Hourglass rollback)
     for id in pairs(currentApplied) do
         if not desiredSet[id] then
-            if getInnateNum(player, id) > 0 or type(player.GetInnateCollectibleNum) ~= "function" then
+            if getInnateNum(player, id) > 0 then
                 revokeInnate(player, id)
             end
             currentApplied[id] = nil
@@ -268,7 +269,7 @@ local function reconcileInnateItems(player)
     -- Grant any desired innate items not yet applied this session (never double-stacking)
     for id in pairs(desiredSet) do
         if not currentApplied[id] then
-            if type(player.GetInnateCollectibleNum) ~= "function" or getInnateNum(player, id) < 1 then
+            if getInnateNum(player, id) < 1 then
                 grantInnate(player, id)
             end
             currentApplied[id] = true
@@ -278,23 +279,51 @@ local function reconcileInnateItems(player)
     appliedInnateIds[entKey] = currentApplied
 end
 
-local function isQuestConfig(cfg)
-    if not cfg then
+local function hasConfigTag(cfg, mask)
+    if not cfg or type(mask) ~= "number" or mask == 0 then
         return false
     end
-    local questMask = (ItemConfig ~= nil and type(ItemConfig.TAG_QUEST) == "number")
-        and ItemConfig.TAG_QUEST
-        or (1 << 15)
     if type(cfg.HasTags) == "function" then
-        local ok, res = pcall(cfg.HasTags, cfg, questMask)
+        local ok, res = pcall(cfg.HasTags, cfg, mask)
         if ok then
             return res == true
         end
     end
     if type(cfg.Tags) == "number" then
-        return (cfg.Tags & questMask) == questMask
+        return (cfg.Tags & mask) == mask
     end
     return false
+end
+
+local function isQuestConfig(cfg)
+    local questMask = (ItemConfig ~= nil and type(ItemConfig.TAG_QUEST) == "number")
+        and ItemConfig.TAG_QUEST
+        or (1 << 15)
+    return hasConfigTag(cfg, questMask)
+end
+
+local function isCompilableConfig(cfg)
+    if not cfg then
+        return false
+    end
+    local okHidden, hidden = pcall(function()
+        return cfg.Hidden
+    end)
+    if okHidden and hidden == true then
+        return false
+    end
+    if type(cfg.IsAvailable) == "function" then
+        local okAvail, avail = pcall(cfg.IsAvailable, cfg)
+        if okAvail and avail ~= true then
+            return false
+        end
+    end
+    if ItemConfig ~= nil and type(ItemConfig.TAG_NO_EDEN) == "number" and ItemConfig.TAG_NO_EDEN ~= 0 then
+        if hasConfigTag(cfg, ItemConfig.TAG_NO_EDEN) then
+            return false
+        end
+    end
+    return not isQuestConfig(cfg)
 end
 
 local function isPassiveItemType(cfg)
@@ -350,7 +379,7 @@ function PrimeSeed.RollFloorCompiledPair(player, seed)
             end
             if not alreadyOwned then
                 local cfg = itemConfig:GetCollectible(id)
-                if cfg and isPassiveItemType(cfg) and not isQuestConfig(cfg) then
+                if cfg and isPassiveItemType(cfg) and isCompilableConfig(cfg) then
                     local quality = tonumber(cfg.Quality) or 0
                     allPool[#allPool + 1] = id
                     if quality >= 3 then
@@ -433,7 +462,7 @@ local function ensureFloorCompiled(player)
         return
     end
     local rData = getOrInitRelicData(player)
-    local floorKey = getCurrentFloorKey()
+    local floorKey = getCurrentFloorKey(rData.floorGen)
     if rData.compiledFloorKey ~= floorKey then
         -- First revoke any active temporary innate items from the previous floor.
         rData.activeInnateIds = {}
@@ -584,7 +613,6 @@ local function trySpawnBossChoicePedestals()
     end
 
     local choicesMap = getEdenChoicesMap()
-    local floorKey = getCurrentFloorKey()
     local stage = getStageNumber()
     local seenSlots = {}
     local rowOffset = 0
@@ -599,6 +627,7 @@ local function trySpawnBossChoicePedestals()
                 seenSlots[slotKey] = true
                 ensureFloorCompiled(player)
                 local rData = getOrInitRelicData(player)
+                local floorKey = rData.compiledFloorKey or getCurrentFloorKey(rData.floorGen)
                 if rData.bossChoiceResolved ~= true
                     and rData.bossPedestalsSpawned ~= true
                     and type(rData.compiledA) == "number" and rData.compiledA > 0
@@ -613,37 +642,44 @@ local function trySpawnBossChoicePedestals()
                         { choice = "keep_b", itemId = rData.compiledB, label = "Keep B" },
                         { choice = "reforge", itemId = relicDef.itemId, label = "Reforge+" },
                     }
-                    for idx = 1, 3 do
-                        local spec = specs[idx]
-                        local ent = Isaac.Spawn(
-                            EntityType.ENTITY_PICKUP,
-                            PickupVariant.PICKUP_COLLECTIBLE,
-                            spec.itemId,
-                            positions[idx],
-                            Vector(0, 0),
-                            nil
-                        )
-                        local pickup = (ent and type(ent.ToPickup) == "function") and ent:ToPickup() or ent
-                        if pickup ~= nil then
-                            pickup.OptionsPickupIndex = optionsIdx
-                            local entry = {
-                                slotKey = slotKey,
-                                choice = spec.choice,
-                                itemId = spec.itemId,
-                                groupId = groupId,
-                                floorKey = floorKey,
-                                label = spec.label,
-                            }
-                            local pData = getPickupData(pickup)
-                            if pData then
-                                pData.ApexEdenChoice = entry
-                                pData.ApexOwnerSlotKey = slotKey
-                                pData.ApexOwnerRelicKey = PrimeSeed.Key
-                            end
-                            if pickup.InitSeed ~= nil then
-                                choicesMap[tostring(pickup.InitSeed)] = entry
+                    local function spawnChoiceRow()
+                        for idx = 1, 3 do
+                            local spec = specs[idx]
+                            local ent = Isaac.Spawn(
+                                EntityType.ENTITY_PICKUP,
+                                PickupVariant.PICKUP_COLLECTIBLE,
+                                spec.itemId,
+                                positions[idx],
+                                Vector(0, 0),
+                                nil
+                            )
+                            local pickup = (ent and type(ent.ToPickup) == "function") and ent:ToPickup() or ent
+                            if pickup ~= nil then
+                                pickup.OptionsPickupIndex = optionsIdx
+                                local entry = {
+                                    slotKey = slotKey,
+                                    choice = spec.choice,
+                                    itemId = spec.itemId,
+                                    groupId = groupId,
+                                    floorKey = floorKey,
+                                    label = spec.label,
+                                }
+                                local pData = getPickupData(pickup)
+                                if pData then
+                                    pData.ApexEdenChoice = entry
+                                    pData.ApexOwnerSlotKey = slotKey
+                                    pData.ApexOwnerRelicKey = PrimeSeed.Key
+                                end
+                                if pickup.InitSeed ~= nil then
+                                    choicesMap[tostring(pickup.InitSeed)] = entry
+                                end
                             end
                         end
+                    end
+                    if PoolManagerRef ~= nil and type(PoolManagerRef.WithSuppressedAscension) == "function" then
+                        PoolManagerRef.WithSuppressedAscension(spawnChoiceRow)
+                    else
+                        spawnChoiceRow()
                     end
                 end
             end
@@ -655,16 +691,18 @@ local function isEntryStale(entry)
     if type(entry) ~= "table" then
         return false
     end
-    local floorKey = getCurrentFloorKey()
-    if entry.floorKey ~= nil and entry.floorKey ~= "" and entry.floorKey ~= floorKey then
-        return true
-    end
     if SaveManagerRef ~= nil and type(SaveManagerRef.GetRunState) == "function" then
         local rs = SaveManagerRef.GetRunState()
         local pState = type(rs) == "table" and type(rs.players) == "table" and rs.players[entry.slotKey] or nil
         local rData = type(pState) == "table" and type(pState.relicData) == "table" and pState.relicData[PrimeSeed.Key] or nil
-        if type(rData) == "table" and rData.bossChoiceResolved == true then
-            return true
+        if type(rData) == "table" then
+            if rData.bossChoiceResolved == true then
+                return true
+            end
+            if type(rData.compiledFloorKey) == "string" and rData.compiledFloorKey ~= ""
+                and entry.floorKey ~= nil and entry.floorKey ~= "" and entry.floorKey ~= rData.compiledFloorKey then
+                return true
+            end
         end
     end
     return false
@@ -687,23 +725,27 @@ local function onPostNewLevel()
     if not gameStarted then
         return
     end
-    -- Clear previous floor's choice entries.
+    -- Clear previous floor's choice entries (including Forget Me Now / 5-pip Dice same-stage replays).
     local choices = getEdenChoicesMap()
-    local curFloor = getCurrentFloorKey()
-    for seedKey, entry in pairs(choices) do
-        if type(entry) ~= "table" or entry.floorKey ~= curFloor then
-            choices[seedKey] = nil
-        end
+    for seedKey in pairs(choices) do
+        choices[seedKey] = nil
     end
 
     local game = getGame()
     if not game or type(game.GetNumPlayers) ~= "function" or type(game.GetPlayer) ~= "function" then
         return
     end
+    local seenSlots = {}
     local count = game:GetNumPlayers()
     for i = 0, count - 1 do
         local p = game:GetPlayer(i)
         if hasPrimeSeed(p) then
+            local sk = getSlotKey(p)
+            if not seenSlots[sk] then
+                seenSlots[sk] = true
+                local rData = getOrInitRelicData(p)
+                rData.floorGen = rData.floorGen + 1
+            end
             ensureFloorCompiled(p)
         end
     end
@@ -761,6 +803,9 @@ local function onPreSpawnCleanAward()
 end
 
 local function onPrePickupMorph(_, pickup)
+    if not pickup or pickup.Variant ~= PickupVariant.PICKUP_COLLECTIBLE then
+        return nil
+    end
     if rehydrateChoiceEntry(pickup) ~= nil then
         return false
     end
@@ -852,6 +897,8 @@ end
 local function onPostPeffectUpdate(_, player)
     local entKey = getUtils().GetEntityKey(player)
     if not hasPrimeSeed(player) then
+        -- Revoke any innate compiled items if player lost Prime Seed (e.g., Glowing Hourglass rewind).
+        revokeTrackedInnates(player, entKey)
         sessionReconciled[entKey] = nil
         appliedInnateIds[entKey] = nil
         lastSyncedReforgeSig[entKey] = nil
@@ -928,9 +975,10 @@ function PrimeSeed.Init(mod, ctx)
     end
 
     modRef = mod
-    CompatRef = ctx and ctx.Compat or nil
+    CompatRef = (ctx and ctx.Compat) or defaultCompat
     RegistryRef = ctx and ctx.Registry or nil
     SaveManagerRef = ctx and ctx.SaveManager or nil
+    PoolManagerRef = ctx and ctx.PoolManager or nil
     UtilsRef = (ctx and ctx.Utils) or defaultUtils
 
     gameStarted = false
@@ -954,7 +1002,8 @@ function PrimeSeed.Init(mod, ctx)
     end
     modRef:AddCallback(ModCallbacks.MC_PRE_SPAWN_CLEAN_AWARD, onPreSpawnCleanAward)
     if ModCallbacks.MC_PRE_PICKUP_MORPH ~= nil then
-        addPriorityOrNormal(modRef, ModCallbacks.MC_PRE_PICKUP_MORPH, earlyPrio, onPrePickupMorph, PickupVariant.PICKUP_COLLECTIBLE)
+        -- Real REPENTOGON MC_PRE_PICKUP_MORPH has NO optional filter parameter; pass nil so callback runs.
+        addPriorityOrNormal(modRef, ModCallbacks.MC_PRE_PICKUP_MORPH, earlyPrio, onPrePickupMorph)
     end
     addPriorityOrNormal(modRef, ModCallbacks.MC_PRE_PICKUP_COLLISION, earlyPrio, onPrePickupCollision, PickupVariant.PICKUP_COLLECTIBLE)
     modRef:AddCallback(ModCallbacks.MC_POST_PICKUP_RENDER, onPostPickupRender, PickupVariant.PICKUP_COLLECTIBLE)

@@ -412,22 +412,34 @@ return {
         assert(ModCallbacks.MC_POST_PICKUP_COLLISION == 1239)
         assert(ModCallbacks.MC_PRE_PLAYER_TRIGGER_ROOM_CLEAR == 1069)
 
-        -- Deep Pockets via innate collectible raises GetMaxCoins() from 99 to 999
+        -- Deep Pockets via innate collectible raises GetMaxCoins() from 99 to 999 using real Compat helpers
+        local Compat = loadFresh("scripts.core.compat")
         local keeper = T.CreatePlayer(PlayerType.PLAYER_KEEPER, { coins = 50 })
+        assert(keeper.GetInnateCollectibleNum == nil, "Fictional GetInnateCollectibleNum must not exist on mock EntityPlayer")
         assert(keeper:GetMaxCoins() == 99)
         keeper:AddCoins(100)
         assert(keeper:GetNumCoins() == 99)
 
-        keeper:AddInnateCollectible(CollectibleType.COLLECTIBLE_DEEP_POCKETS, 1)
-        assert(keeper:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 1)
+        Compat.AddInnateCollectible(keeper, CollectibleType.COLLECTIBLE_DEEP_POCKETS, 1, "apex_test")
+        assert(Compat.GetInnateCollectibleCount(keeper, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_test") == 1)
         assert(keeper:HasCollectible(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == true)
         assert(keeper:GetMaxCoins() == 999)
         keeper:AddCoins(500)
         assert(keeper:GetNumCoins() == 599)
 
+        -- Safe remove revokes cleanly on both 1.0.12e and Rep+, and removing absent ID never corrupts count
+        Compat.RemoveInnateCollectible(keeper, CollectibleType.COLLECTIBLE_DEEP_POCKETS, 1, "apex_test")
+        assert(Compat.GetInnateCollectibleCount(keeper, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_test") == 0)
+        Compat.RemoveInnateCollectible(keeper, CollectibleType.COLLECTIBLE_SAD_ONION, 1, "apex_test")
+        keeper:AddCollectible(CollectibleType.COLLECTIBLE_SAD_ONION, 0, true)
+        assert(keeper:GetCollectibleNum(CollectibleType.COLLECTIBLE_SAD_ONION) == 1,
+            "Removing absent innate ID must never create negative spoof count on 1.0.12e")
+
         -- Simulated Save & Continue clears innate collectibles (mirroring rgon_changelog.txt)
+        Compat.AddInnateCollectible(keeper, CollectibleType.COLLECTIBLE_DEEP_POCKETS, 1, "apex_test")
+        assert(keeper:GetMaxCoins() == 999)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
-        assert(keeper:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 0)
+        assert(Compat.GetInnateCollectibleCount(keeper, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_test") == 0)
         assert(keeper:GetMaxCoins() == 99)
 
         -- Familiar multiplier chains numeric return values across callbacks

@@ -120,6 +120,35 @@ return {
         assert(approxEqual(jacob.MaxFireDelay, refJacob.MaxFireDelay, 1e-2),
             "Weaker twin Jacob MaxFireDelay mismatch: expected " .. refJacob.MaxFireDelay .. ", got " .. tostring(jacob.MaxFireDelay))
         assert(approxEqual(esau.MaxFireDelay, esauDelay, 1e-3), "Stronger twin Esau fire delay must not inflate")
+
+        -- Regression: clamped MaxFireDelay (-0.75) OR downstream cache modifier must NOT cause 60-FPS EvaluateItems() loop!
+        local mod2 = RegisterMod("PostHookModifier", 1)
+        mod2:AddPriorityCallback(ModCallbacks.MC_EVALUATE_CACHE, CallbackPriority.LATE, function(_, p, flag)
+            if p == jacob and flag == CacheFlag.CACHE_DAMAGE then
+                p.Damage = p.Damage * 1.25
+            end
+        end)
+        local evalCount = 0
+        local origEval = jacob.EvaluateItems
+        jacob.EvaluateItems = function(self)
+            evalCount = evalCount + 1
+            return origEval(self)
+        end
+        esau.MaxFireDelay = -0.75
+        jacob.MaxFireDelay = -0.75
+        jacob.Damage = 3.5
+        esau:AddCacheFlags(CacheFlag.CACHE_DAMAGE | CacheFlag.CACHE_FIREDELAY)
+        esau:EvaluateItems()
+        jacob:AddCacheFlags(CacheFlag.CACHE_DAMAGE | CacheFlag.CACHE_FIREDELAY)
+        jacob:EvaluateItems()
+        evalCount = 0
+
+        for _ = 1, 10 do
+            T.AdvanceFrames(1)
+            T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, jacob)
+            T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, esau)
+        end
+        assert(evalCount == 0, "Converged twins at -0.75 clamp + downstream modifier must trigger 0 EvaluateItems() calls, got " .. tostring(evalCount))
     end,
 
     test_tear_flag_sharing_and_twin_hit_retaliation_echo_without_infinite_recursion = function()
@@ -147,9 +176,19 @@ return {
         assert(t1:HasTearFlags(TearFlags.TEAR_HOMING) and t1:HasTearFlags(TearFlags.TEAR_POISON),
             "Esau tear must share Jacob's TearFlags on 50% roll")
 
-        -- Hitting Jacob grants Esau 90f invincibility and activates 90f double counter-volley
+        -- Cancelled hit (Holy Mantle / pre-damage cancel) must NOT grant retaliation i-frames or double volley
+        local cancelMod = RegisterMod("CancelTwinHit", 1)
+        local blockHit = true
+        cancelMod:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, CallbackPriority.EARLY, function(_, ent)
+            if blockHit and ent == jacob then return false end
+        end)
         T.AdvanceFrames(10)
-        T.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, jacob.Type, jacob, 1, 0, nil, 0)
+        jacob:TakeDamage(1, 0, nil, 0)
+        assert(esau:GetDamageCooldown() == 0, "Cancelled hit on Jacob must NOT grant Esau retaliation i-frames")
+        blockHit = false
+
+        -- Real uncancelled hit on Jacob grants Esau 90f invincibility and activates 90f double counter-volley
+        jacob:TakeDamage(1, 0, nil, 0)
         assert(esau:GetDamageCooldown() >= 90, "Expected Esau to receive 90f invincibility on Jacob hit")
 
         -- Firing a tear during retaliation spawns strictly 1 airborne ApexTwinEcho tear

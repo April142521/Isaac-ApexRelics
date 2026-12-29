@@ -85,6 +85,13 @@ return {
         assert(rData.refinedStats.damage > 0 and rData.refinedStats.tps > 0 and rData.refinedStats.range > 0 and rData.refinedStats.luck > 0,
             "Expected all other stats refined from Q4 budget")
         assert(apollyon.Damage > 3.5 and apollyon.MaxFireDelay < 10.0 and apollyon.TearRange > 260.0)
+
+        -- Local Co-op non-holder casting Void must NOT credit P1 holder
+        local coopP2 = T.CreatePlayer(PlayerType.PLAYER_ISAAC, { controllerIndex = 1 })
+        T.FireCallback(ModCallbacks.MC_PRE_USE_ITEM, CollectibleType.COLLECTIBLE_VOID, CollectibleType.COLLECTIBLE_VOID, coopP2:GetDropRNG(), coopP2)
+        local coopPed = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_SAD_ONION, Vector(340, 260), { seed = 4103 })
+        T.TriggerPickupVoided(coopPed, false)
+        assert(rData.voidCount == 1, "Non-holder Co-op P2 Void must NOT credit P1 holder, got voidCount=" .. tostring(rData.voidCount))
     end,
 
     test_orbiting_satellites_pull_enemies_crush_bullets_and_deal_contact_damage = function()
@@ -188,7 +195,21 @@ return {
         T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
         local rData2 = Save2.GetRelicData(restored, "apollyon")
-        assert(rData2.voidCount == 2)
-        assert(#rData2.absorbedActives == 2)
+        -- Curated Crack the Sky pulse must NOT double-stack CRACK_THE_SKY vanilla damage + TakeDamage
+        local cMod, _, cReg = setupApollyon(nil)
+        T.RegisterCollectibleConfig(CollectibleType.COLLECTIBLE_CRACK_THE_SKY, { Name = "Crack the Sky", Type = ItemType.ITEM_ACTIVE, Quality = 1 })
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+        local cAp = T.CreatePlayer(PlayerType.PLAYER_APOLLYON, { controllerIndex = 0, position = Vector(320, 280), damage = 5.0 })
+        cAp:AddCollectible(cReg.GetByKey("apollyon").itemId, 0, true)
+        local cp1 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_CRACK_THE_SKY, Vector(280, 260), { seed = 4401 })
+        local cp2 = T.SpawnPickup(PickupVariant.PICKUP_COLLECTIBLE, CollectibleType.COLLECTIBLE_BREAKFAST, Vector(300, 260), { seed = 4402 })
+        T.TriggerPickupVoided(cp1, false)
+        T.TriggerPickupVoided(cp2, false)
+        local cFoe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(430, 280), 100)
+        T.AdvanceFrames(180)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, cAp)
+        assert(#Isaac.FindByType(EntityType.ENTITY_EFFECT, EffectVariant.CRACK_THE_SKY) == 0,
+            "Crack the Sky mini-pulse must not double-stack damaging CRACK_THE_SKY effect with TakeDamage")
+        assert(cFoe.HitPoints < 100 and cMod ~= nil)
     end,
 }

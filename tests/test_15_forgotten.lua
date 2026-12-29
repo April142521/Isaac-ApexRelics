@@ -156,12 +156,37 @@ return {
         T.TriggerFireBoneClub(nil, nonHolder)
         assert(#Isaac.FindByType(EntityType.ENTITY_TEAR) == beforeNon, "Non-holder must not spawn Soul assist tears")
 
-        -- Holder club swing spawns 2 airborne spectral homing Soul tears aimed toward foe
+        -- Holder Bone Club swing (rising edge of knife:GetIsSwinging() in MC_POST_KNIFE_UPDATE) fires 2 Soul tears
+        local club = T.SpawnKnife(KnifeVariant.BONE_CLUB, 0, forgotten.Position, forgotten, { swinging = false })
         local before = #Isaac.FindByType(EntityType.ENTITY_TEAR)
         T.AdvanceFrames(10)
-        T.TriggerFireBoneClub(nil, forgotten)
+        T.TriggerKnifeUpdate(club)
+        assert(#Isaac.FindByType(EntityType.ENTITY_TEAR) == before, "Idle non-swinging club must not fire Soul volley")
+
+        -- Rising edge of swing -> fires 2 airborne spectral homing Soul tears
+        club:SetSwinging(true)
+        T.TriggerKnifeUpdate(club)
         local after = Isaac.FindByType(EntityType.ENTITY_TEAR)
-        assert(#after - before == 2, "Expected 2 overhead Soul assist tears, got " .. tostring(#after - before))
+        assert(#after - before == 2, "Expected 2 overhead Soul assist tears on Bone Club swing rising edge, got " .. tostring(#after - before))
+
+        -- Staying mid-swing on subsequent frames does NOT re-trigger until next swing
+        T.AdvanceFrames(10)
+        T.TriggerKnifeUpdate(club)
+        assert(#Isaac.FindByType(EntityType.ENTITY_TEAR) == #after, "Continuing same swing must not re-fire")
+
+        -- Holding fire direction without swinging (charging throw) must NOT fire Soul volley
+        forgotten._fireDirection = 2
+        T.AdvanceFrames(25)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, forgotten)
+        assert(#Isaac.FindByType(EntityType.ENTITY_TEAR) == #after, "Holding charge without swinging must not spam Soul tears")
+
+        -- Throwing the bone club (rising edge of IsFlying()) fires another 2-tear volley
+        club:SetSwinging(false)
+        T.TriggerKnifeUpdate(club)
+        T.AdvanceFrames(10)
+        club:SetFlying(true)
+        T.TriggerKnifeUpdate(club)
+        assert(#Isaac.FindByType(EntityType.ENTITY_TEAR) == #after + 2, "Expected 2 Soul tears on thrown Bone Club rising edge")
 
         for i = before + 1, #after do
             local t = after[i]

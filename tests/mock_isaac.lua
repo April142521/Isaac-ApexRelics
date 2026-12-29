@@ -472,6 +472,8 @@ local function installEnums(profile)
         MC_POST_PROJECTILE_INIT = 43,
         MC_POST_PROJECTILE_UPDATE = 44,
         MC_PRE_PROJECTILE_COLLISION = 46,
+        MC_POST_KNIFE_INIT = 50,
+        MC_POST_KNIFE_UPDATE = 51,
         MC_POST_BOMB_INIT = 57,
         MC_POST_BOMB_UPDATE = 58,
         MC_POST_FIRE_TEAR = 61,
@@ -500,6 +502,7 @@ local function installEnums(profile)
         MC_PRE_CHANGE_ROOM = 1030,
         MC_POST_TEAR_DEATH = 1033,
         MC_PRE_ITEM_OVERLAY_SHOW = 1040,
+        MC_PRE_ROOM_EXIT = 1043,
         MC_PRE_GLOWING_HOURGLASS_LOAD = 1050,
         MC_POST_GLOWING_HOURGLASS_LOAD = 1051,
         MC_POST_GLOWING_HOURGLASS_SAVE = 1052,
@@ -1172,6 +1175,25 @@ local function installEnums(profile)
 
     _G.ItemConfig = {
         TAG_QUEST = 1 << 15,
+        -- Fengari 32-bit int mapping (real TAG_NO_EDEN is 1 << 32)
+        TAG_NO_EDEN = 1 << 25,
+    }
+
+    _G.KnifeVariant = {
+        CHOPPER = 0,
+        BONE_CLUB = 1,
+        BONE_SCYTHE = 2,
+        BERSERK_CLUB = 3,
+        BAG_OF_CRAFTING = 4,
+        SUMPTORIUM = 5,
+        NOTCHED_AXE = 9,
+        SPIRIT_SWORD = 10,
+        TECH_SWORD = 11,
+    }
+
+    _G.KnifeSubType = {
+        PROJECTILE = 0,
+        CLUB_HITBOX = 4,
     }
 
     _G.ItemType = {
@@ -1423,32 +1445,87 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetSubPlayer() return self._subPlayer end
     function EntityPlayerMT:SetSubPlayer(sub) self._subPlayer = sub end
     function EntityPlayerMT:GetControllerIndex() return self._controllerIndex end
-    function EntityPlayerMT:AddInnateCollectible(id, amount)
+    function EntityPlayerMT:GetFireDirection() return self._fireDirection ~= nil and self._fireDirection or -1 end
+    function EntityPlayerMT:AddInnateCollectible(id, amount, groupKey)
         if type(id) ~= "number" or id <= 0 then
             return
         end
         local delta = (amount == nil) and 1 or amount
-        self._innateCollectibles = self._innateCollectibles or {}
-        local nextVal = (self._innateCollectibles[id] or 0) + delta
-        if nextVal <= 0 then
-            self._innateCollectibles[id] = nil
+        if state.profile == "repentance_plus" then
+            -- Real Rep+ ItemSpoof::AddInnate ignores amount <= 0 (requires RemoveInnateCollectible).
+            if delta <= 0 then
+                return
+            end
+            local gk = (type(groupKey) == "string" and groupKey ~= "") and groupKey or "__default"
+            self._innateGroups = self._innateGroups or {}
+            self._innateGroups[gk] = self._innateGroups[gk] or {}
+            self._innateGroups[gk][id] = (self._innateGroups[gk][id] or 0) + delta
         else
-            self._innateCollectibles[id] = nextVal
+            -- Real 1.0.12e CollSpoofList allows negative entries when removing absent IDs.
+            self._innateCollectibles = self._innateCollectibles or {}
+            local nextVal = (self._innateCollectibles[id] or 0) + delta
+            if nextVal == 0 then
+                self._innateCollectibles[id] = nil
+            else
+                self._innateCollectibles[id] = nextVal
+            end
         end
     end
-    function EntityPlayerMT:GetInnateCollectibleNum(id)
-        if type(id) ~= "number" or id <= 0 then
-            return 0
+    if state.profile == "repentance_plus" then
+        function EntityPlayerMT:RemoveInnateCollectible(id, amount, groupKey)
+            if type(id) ~= "number" or id <= 0 then
+                return
+            end
+            local rem = (amount == nil) and 1 or math.max(0, amount)
+            if rem <= 0 then
+                return
+            end
+            local gk = (type(groupKey) == "string" and groupKey ~= "") and groupKey or "__default"
+            if not self._innateGroups or not self._innateGroups[gk] then
+                return
+            end
+            local cur = self._innateGroups[gk][id] or 0
+            local nextVal = cur - rem
+            if nextVal <= 0 then
+                self._innateGroups[gk][id] = nil
+            else
+                self._innateGroups[gk][id] = nextVal
+            end
         end
-        return (self._innateCollectibles and self._innateCollectibles[id]) or 0
+        function EntityPlayerMT:GetInnateCollectibleCount(id, groupKey)
+            if type(id) ~= "number" or id <= 0 then
+                return 0
+            end
+            if not self._innateGroups then
+                return 0
+            end
+            if type(groupKey) == "string" and groupKey ~= "" then
+                return (self._innateGroups[groupKey] and self._innateGroups[groupKey][id]) or 0
+            end
+            local total = 0
+            for _, grp in pairs(self._innateGroups) do
+                total = total + (grp[id] or 0)
+            end
+            return total
+        end
     end
     function EntityPlayerMT:GetCollectibleNum(id, _ignoreModifiers, ignoreSpoof)
         local owned = self._collectibles[id] or 0
         if ignoreSpoof == true then
             return owned
         end
-        local innate = (self._innateCollectibles and self._innateCollectibles[id]) or 0
-        return owned + innate
+        local innate = 0
+        if state.profile == "repentance_plus" then
+            if self._innateGroups then
+                for _, grp in pairs(self._innateGroups) do
+                    innate = innate + (grp[id] or 0)
+                end
+            end
+            innate = innate + ((self._innateCollectibles and self._innateCollectibles[id]) or 0)
+        else
+            innate = (self._innateCollectibles and self._innateCollectibles[id]) or 0
+        end
+        return math.max(0, owned + innate)
     end
     function EntityPlayerMT:GetCollectiblesList()
         local copy = {}
@@ -1619,6 +1696,30 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:IsInvincible() return self._invincible == true or (self._invulnFrames or 0) > 0 end
     function EntityPlayerMT:GetDamageCooldown() return self._damageCooldown ~= nil and self._damageCooldown or (self._invulnFrames or 0) end
     function EntityPlayerMT:SetMinDamageCooldown(frames) self._invulnFrames = math.max(self._invulnFrames, frames or 0) end
+    function EntityPlayerMT:TakeDamage(amount, flags, source, countdown)
+        local dmgAmount = amount or 1
+        local dmgFlags = flags or 0
+        local dmgCountdown = countdown or 0
+        local pre = MockIsaac.FireCallback(ModCallbacks.MC_PRE_PLAYER_TAKE_DMG, nil, self, dmgAmount, dmgFlags, source, dmgCountdown)
+        if pre == false then
+            return false
+        end
+        if self:IsInvincible() or self:GetDamageCooldown() > 0 then
+            return false
+        end
+        local res = MockIsaac.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, self.Type, self, dmgAmount, dmgFlags, source, dmgCountdown)
+        if res == false then
+            return false
+        elseif type(res) == "table" and res.Damage ~= nil then
+            dmgAmount = res.Damage
+        end
+        -- Real Isaac applies damage i-frames before firing MC_POST_ENTITY_TAKE_DMG.
+        if (dmgFlags & DamageFlag.DAMAGE_FAKE) == 0 then
+            self._invulnFrames = math.max(self._invulnFrames or 0, 60)
+        end
+        MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, self.Type, self, dmgAmount, dmgFlags, source, dmgCountdown)
+        return true
+    end
     function EntityPlayerMT:GetPill(slot) return self._pills[slot or 0] or 0 end
     function EntityPlayerMT:SetPill(slot, color) self._pills[slot or 0] = color or 0 end
     function EntityPlayerMT:GetCard(slot) return self._cards[slot or 0] or 0 end
@@ -1739,7 +1840,8 @@ function MockIsaac.Reset(profile)
     end
     function EntityPickupMT:Morph(eType, variant, subType, keepPrice, keepSeed, ignoreModifiers)
         if not ignoreModifiers then
-            local res = MockIsaac.FireCallback(ModCallbacks.MC_PRE_PICKUP_MORPH, self.Variant, self, eType, variant, subType, keepPrice, keepSeed, ignoreModifiers)
+            -- Real REPENTOGON fires MC_PRE_PICKUP_MORPH with no optional filter parameter (param = nil).
+            local res = MockIsaac.FireCallback(ModCallbacks.MC_PRE_PICKUP_MORPH, nil, self, eType, variant, subType, keepPrice, keepSeed, ignoreModifiers)
             if res == false then
                 return false
             elseif type(res) == "table" then
@@ -1780,6 +1882,7 @@ function MockIsaac.Reset(profile)
     function EntityFamiliarMT:GetSprite() return self._sprite end
     function EntityFamiliarMT:ToFamiliar() return self end
     function EntityFamiliarMT:Exists() return not self._removed end
+    function EntityFamiliarMT:IsDead() return self._dead == true end
     function EntityFamiliarMT:GetMultiplier()
         if self._cachedMultiplier == nil then
             self._cachedMultiplier = MockIsaac.TriggerFamiliarMultiplier(self, 1.0)
@@ -1802,6 +1905,7 @@ function MockIsaac.Reset(profile)
         self.HitPoints = math.max(0, (self.HitPoints or 1) - dmgAmount)
         MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, self.Type, self, dmgAmount, dmgFlags, source, dmgCountdown)
         if self.HitPoints <= 0 and not self._removed then
+            self._dead = true
             MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_KILL, self.Type, self)
             self:Remove()
         end
@@ -2470,6 +2574,7 @@ end
 
 function MockIsaac.RegisterCollectibleConfig(id, cfg)
     local tags = cfg.Tags or 0
+    local isAvail = (cfg.Available ~= false)
     local entry = {
         ID = id,
         Type = cfg.Type ~= nil and cfg.Type or ItemType.ITEM_PASSIVE,
@@ -2478,9 +2583,13 @@ function MockIsaac.RegisterCollectibleConfig(id, cfg)
         Quality = cfg.Quality or 0,
         MaxCharges = cfg.MaxCharges or 0,
         ChargeType = cfg.ChargeType or 0,
+        Hidden = cfg.Hidden == true,
         Tags = tags,
         HasTags = function(self, mask)
             return (self.Tags & mask) == mask
+        end,
+        IsAvailable = function()
+            return isAvail
         end,
         IsCollectible = function()
             return true
@@ -2848,6 +2957,53 @@ function MockIsaac.TriggerPreChangeRoom()
     return MockIsaac.FireCallback(ModCallbacks.MC_PRE_CHANGE_ROOM)
 end
 
+function MockIsaac.TriggerPreRoomExit()
+    return MockIsaac.FireCallback(ModCallbacks.MC_PRE_ROOM_EXIT)
+end
+
+function MockIsaac.SpawnKnife(variant, subType, pos, player, opts)
+    opts = opts or {}
+    local spawnPos = pos or (player and player.Position) or Vector(320, 280)
+    local knife = {
+        Type = EntityType.ENTITY_KNIFE,
+        Variant = variant ~= nil and variant or KnifeVariant.BONE_CLUB,
+        SubType = subType or 0,
+        Position = Vector(spawnPos.X, spawnPos.Y),
+        Velocity = opts.velocity or Vector(0, 0),
+        SpawnerEntity = player,
+        Parent = player,
+        InitSeed = opts.seed or MockIsaac._allocSeed(),
+        Index = MockIsaac._allocIndex(),
+        _swinging = opts.swinging == true,
+        _flying = opts.flying == true,
+        _data = {},
+        _removed = false,
+        GetData = function(self) return self._data end,
+        Exists = function(self) return not self._removed end,
+        GetIsSwinging = function(self) return self._swinging == true end,
+        SetSwinging = function(self, v) self._swinging = v == true end,
+        IsFlying = function(self) return self._flying == true end,
+        SetFlying = function(self, v) self._flying = v == true end,
+        Remove = function(self)
+            self._removed = true
+            for i, e in ipairs(state.entities) do
+                if e == self then
+                    table.remove(state.entities, i)
+                    break
+                end
+            end
+        end,
+    }
+    table.insert(state.entities, knife)
+    MockIsaac.FireCallback(ModCallbacks.MC_POST_KNIFE_INIT, knife.Variant, knife)
+    return knife
+end
+
+function MockIsaac.TriggerKnifeUpdate(knife)
+    if not knife then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_KNIFE_UPDATE, knife.Variant, knife)
+end
+
 function MockIsaac.TriggerPickupCollision(pickup, collider, low)
     if not pickup then return nil end
     local pre = MockIsaac.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, pickup.Variant, pickup, collider, low == true)
@@ -2906,10 +3062,23 @@ function MockIsaac.FireCallback(callbackId, param, ...)
     if callbackId == ModCallbacks.MC_POST_GAME_STARTED and select(1, ...) == true then
         for _, p in ipairs(state.players) do
             p._innateCollectibles = {}
+            p._innateGroups = {}
         end
     end
     local list = state.callbacks[callbackId]
     if not list then
+        return nil
+    end
+    if callbackId == ModCallbacks.MC_PRE_PICKUP_MORPH then
+        -- Real REPENTOGON MC_PRE_PICKUP_MORPH has NO optional filter param; callbacks registered with a non-nil param never run.
+        for _, entry in ipairs(list) do
+            if entry.param == nil then
+                local res = entry.fn(entry.mod, ...)
+                if res ~= nil then
+                    return res
+                end
+            end
+        end
         return nil
     end
     if callbackId == ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER then

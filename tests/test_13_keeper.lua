@@ -33,7 +33,7 @@ end
 
 return {
     test_deep_pockets_expands_cap_to_999_and_restores_once_after_continue = function()
-        local mod, _, Registry = setupKeeper(nil)
+        local mod, Compat, Registry = setupKeeper(nil)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
 
         local keeper = T.CreatePlayer(PlayerType.PLAYER_KEEPER, {
@@ -47,7 +47,7 @@ return {
         local def = Registry.GetByKey("keeper")
         keeper:AddCollectible(def.itemId, 0, true)
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, keeper)
-        assert(keeper:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 1)
+        assert(Compat.GetInnateCollectibleCount(keeper, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_keeper") == 1)
         assert(keeper:GetMaxCoins() == 999)
         keeper:AddCoins(300)
         assert(keeper:GetNumCoins() == 320)
@@ -56,7 +56,7 @@ return {
         T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
         local savedJson = Isaac.LoadModData(mod)
 
-        local _, _, Reg2 = setupKeeper(savedJson)
+        local _, Compat2, Reg2 = setupKeeper(savedJson)
         local restored = T.CreatePlayer(PlayerType.PLAYER_KEEPER, {
             controllerIndex = 0,
             hearts = 6,
@@ -66,14 +66,21 @@ return {
         restored:AddCollectible(Reg2.GetByKey("keeper").itemId, 0, false)
         T.FireCallback(ModCallbacks.MC_POST_NEW_ROOM)
         T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
-        assert(restored:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 0)
+        assert(Compat2.GetInnateCollectibleCount(restored, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_keeper") == 0)
 
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
         T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
-        assert(restored:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 1,
-            "Deep Pockets innate count must be strictly 1 after continue, got " .. tostring(restored:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS)))
+        assert(Compat2.GetInnateCollectibleCount(restored, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_keeper") == 1,
+            "Deep Pockets innate count must be strictly 1 after continue")
         assert(restored:GetMaxCoins() == 999)
+
+        -- Glowing Hourglass rewind losing Midas Vault must revoke innate Deep Pockets immediately
+        restored:RemoveCollectible(Reg2.GetByKey("keeper").itemId)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, restored)
+        assert(Compat2.GetInnateCollectibleCount(restored, CollectibleType.COLLECTIBLE_DEEP_POCKETS, "apex_keeper") == 0,
+            "Hourglass/loss of Midas Vault must revoke innate Deep Pockets")
+        assert(restored:GetMaxCoins() == 99)
     end,
 
     test_coin_count_scales_damage_multiplier_and_flat_tps_per_ten_coins = function()
@@ -189,7 +196,18 @@ return {
             assert(tears[i]:GetData().ApexGoldRound == true)
         end
 
-        -- Hit spawns 1 blue fly (rate-limited for 12 frames per enemy)
+        -- Cancelled hit on enemy must NOT spawn blue flies or stamp goldMarkedKill
+        local modRef = RegisterMod("CancelHitGuard", 1)
+        local cancelNext = true
+        modRef:AddPriorityCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, CallbackPriority.EARLY, function()
+            if cancelNext then return false end
+        end)
+        local shieldedFoe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(440, 280), 40)
+        shieldedFoe:TakeDamage(tears[1].CollisionDamage, 0, { Entity = tears[1] }, 0)
+        assert(keeper:GetNumBlueFlies() == 0, "Cancelled Gold Round hit must NOT spawn blue flies")
+        cancelNext = false
+
+        -- Real hit spawns 1 blue fly (rate-limited for 12 frames per enemy)
         local foe = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(400, 280), 40)
         foe:TakeDamage(tears[1].CollisionDamage, 0, { Entity = tears[1] }, 0)
         assert(keeper:GetNumBlueFlies() == 1, "Expected 1 blue fly spawned on Gold Round hit")
