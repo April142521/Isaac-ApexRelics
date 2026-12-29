@@ -1,0 +1,78 @@
+[h1]Apex Relics · 终焉遗物（全 34 角色专属 Q5 遗物）[/h1]
+
+[b]为《以撒的结合》全部 34 位角色（17 位表角色 + 17 位里角色）量身打造的 Quality 5 灵魂绑定专属遗物！[/b]
+[i]34 bespoke Quality 5 soulbound passive relics — one signature endgame relic crafted for every Normal & Tainted character![/i]
+
+[h2]⚠️ 必需前置与兼容 / Requirements & Compatibility[/h2]
+[list]
+[*][b][u]必须安装 REPENTOGON[/u][/b]：同时原生兼容 [b]纯忏悔（Repentance v1.7.9b + REPENTOGON 1.0.12e）[/b] 与 [b]Repentance+（REPENTOGON）[/b]。
+[*][b]强烈推荐搭配[/b]：[b]External Item Descriptions (EID)[/b]（完整中英双语说明、红金 [b][5][/b] 品质盾牌与祭坛代价显示）。
+[*][b]推荐搭配[/b]：[b]Mod Config Menu Pure (MCM)[/b]（游戏内自由调节自然出现率、终焉祭坛开关、巨书演出开关）。
+[/list]
+
+[h2]✨ 核心特色 / Key Features[/h2]
+[list]
+[*][b]全 34/34 角色机制重塑[/b]：每件遗物都围绕该角色的招牌玩法深度进化（并非纯数值堆砌），并附带贴合手感的基础属性提升。
+[*][b]灵魂绑定 · 零卡池污染[/b]：全部 34 件遗物均带有 [i]quest[/i] 标签且不污染静态道具池，绝不跨角色乱入、不被 D4/D100 重随（里以撒不占 8 格栏位，里伊甸永不重随）。
+[*][b]自然升格 + 妈妈终焉祭坛保底[/b]：
+  - 在角色契合的稀有道具池（天使/恶魔/隐藏/星象/商店等）以低概率自然升格出现；
+  - 击败妈妈（Mom）后若本局仍未持有专属遗物，将在 Boss 房生成 [b]终焉祭坛[/b]，按角色类型动态结算代价（随机非任务被动 / 不致死心 / 金币 / 游魂系试炼免费），[b]绝不致死、绝不献祭任务道具[/b]。
+[*][b]完整的 Quality 5 视觉生态[/b]：专属紫金光环与祭坛符文、觉醒巨书动画与音效、EID 原生替换标题 4 级的 [b]红金 [5] 品质盾牌[/b]，以及暂停菜单「我的东西!」、死亡遗书与图鉴页的全套 16×16 专属像素图标。
+[/list]
+
+[h2]📜 全 34 件遗物目录 / Complete 34-Relic Catalog[/h2]
+[spoiler]
+[b]=== 表角色 / Normal Characters (#01 – #17) ===[/b]
+[list]
+[*][b]#01 以撒 (Isaac) — 创世之骰 / Genesis Die[/b]：主动重随按被替换品质永久铭刻成长，同底座连重随品质保底递增；无伤清 Boss 房返 3 充能。
+[*][b]#02 抹大拉 (Magdalene) — 圣血溢杯 / Chalice of Overflow[/b]：满血拾红心注入溢流槽叠永久圣血；战斗周期释放消弹圣环，治疗主动引爆全屏震波。
+[*][b]#03 该隐 (Cain) — 千王指环 / Loaded Signet[/b]：幸运触发率与收益翻倍；赌博/药丸/卡牌/开箱负面转正；高幸运射出 2.5× 全特效爆币金泪。
+[*][b]#04 犹大 (Judas) — 三十银币 / Thirty Pieces[/b]：战斗房标记背叛者掉银币叠伤；恶魔房/黑市优先金币双轨交易，永久提升暴击与恶魔率。
+[*][b]#05 小蓝人 (???) — 窒息王冠 / Crown of Asphyxia[/b]：生成/摧毁便便放窒息域与强化蓝蝇；每毁 3 坨凝结魂心或永恒蓝蝇；魂心赋予穿透冰裂。
+[*][b]#06 夏娃 (Eve) — 禁果之核 / Core of the Forbidden[/b]：主动耗半红心孵本层猩红渡鸦；≥5 渡鸦泪化穿透血镰；每 12 杀反哺半红心。
+[*][b]#07 参孙 (Samson) — 锁链断柱 / Pillars of Gaza[/b]：受伤引爆碎地形消弹晕敌冲击波；嗜血附带碎石分裂弹，满怒进房全敌易伤；换层沉淀一半怒火。
+[*][b]#08 阿撒泻勒 (Azazel) — 炼狱折翼 / Wings of Gehenna[/b]：短硫磺火期间魔翼冲刺与焚弹光环；命中挂烙印，松手全房引爆十字硫磺火连锁爆破。
+[*][b]#09 拉撒路 (Lazarus) — 裹尸布契约 / Shroud of Rebirth[/b]：复活返还红心容器并永久吸收最高属性，放净化圣环；每层 1 次不死裹尸护盾。
+[*][b]#10 伊甸 (Eden) — 原初代码 / Prime Seed[/b]：每层编译 2 件临时被动（含 Q3–Q4）；击败本层 Boss 掉落 3 选 1 底座（留存或只升重铸）。
+[*][b]#11 游魂 (The Lost) — 往生灯笼 / Lantern of the Beyond[/b]：穿墙泪越穿越强；斗篷完好首击幽魂波；破盾 4 秒双倍狂怒，期间 3 杀重铸斗篷。
+[*][b]#12 莉莉丝 (Lilith) — 万魔母胎 / Primeval Womb[/b]：朋友盒复制跟班保留 1 房残影；所有跟班继承全泪特效并 1.35× 增伤，跟班数加击杀充能。
+[*][b]#13 店长 (Keeper) — 贪婪金库 / Midas Vault[/b]：金币上限 999，持币加三发倍率并破射速软上限；满血拾币装填纯金穿甲点金弹匣。
+[*][b]#14 亚玻伦 (Apollyon) — 奇点核心 / Singularity Core[/b]：虚空精炼全属性不浪费满移速；每吞 2 件生成黑洞卫星牵引碎弹并回放吸收主动。
+[*][b]#15 遗骸 (The Forgotten) — 魂骨共鸣 / Marrow Resonance[/b]：切换形态放消弹波叠共鸣伤；后台形态自动挥棒弹反 / 齐射追踪魂泪。
+[*][b]#16 伯大尼 (Bethany) — 圣咏典籍 / Codex of Seraphim[/b]：美德鬼火双倍血、碎裂射追踪圣光并分裂；≥8 鬼火外圈融合不占上限炽天使大鬼火。
+[*][b]#17 雅各与以扫 (Jacob & Esau) — 双子同心结 / Twinbound Knot[/b]：灼热光链合伤切割；共享 50% 泪特效补偿弱势方；任一受击另一人 3 秒无敌双倍反击。
+[/list]
+
+[b]=== 里角色 / Tainted Characters (#18 – #34) ===[/b]
+[list]
+[*][b]#18 里以撒 (T. Isaac) — 回响之匣 / Echoing Chest[/b]：不占 8 格栏位；满栏替换永久铭刻成长，替换 Q3–Q4 永久召自动射击残影星核。
+[*][b]#19 里抹大拉 (T. Magdalene) — 炽爱抱拥 / Ardour's Embrace[/b]：抱杀伤害随总红心暴涨，撞击延长无敌帧与心碎波，高伤震落 Boss 临时红心。
+[*][b]#20 里该隐 (T. Cain) — 贤者炼金炉 / Philosopher's Crucible[/b]：扫击概率点金掉落物；高价值合成触发超频炼成，不洗歪成品并送永久精炼与高阶奖。
+[*][b]#21 里犹大 (T. Judas) — 夜幕裁决 / Nightfall Verdict[/b]：暗影术斩杀/吞弹返 60–100% 充能，增伤慢衰减；1 秒后残像沿轨迹 2× 延迟暗斩。
+[*][b]#22 里小蓝人 (T. ???) — 元素化粪池 / Elemental Cesspool[/b]：异属性便便触发元素大反应，自动补给 2 枚高阶便便并短暂增益攻伤。
+[*][b]#23 里夏娃 (T. Eve) — 猩红母巢 / Crimson Brood[/b]：血块随存活获抗弹装甲；凝血召回触发 8 秒巨型分裂血弹超载，重凝升格王血卫士。
+[*][b]#24 里参孙 (T. Samson) — 狂战士之骸 / Berserker's Jawbone[/b]：狂暴第 3 挥/抛劈贯穿裂地剑气与霸体盾；常态泪带骨片；狂暴结束沉淀永久攻伤。
+[*][b]#25 里阿撒泻勒 (T. Azazel) — 瘟疫血契 / Covenant of Hemoptysis[/b]：细硫磺火命中血咒敌升格粗激光折射传染；血咒击杀留自动挂咒腐蚀血雾。
+[*][b]#26 里拉撒路 (T. Lazarus) — 命运沙漏 / Hourglass of Duality[/b]：双态镜像生效、后台 35% 伤射实时投影；主动 Flip 享 2 秒无敌+全房缓速+6 秒继承泪效。
+[*][b]#27 里伊甸 (T. Eden) — 故障核心 / Glitch Kernel[/b]：永不重随；受击重随偏向 +1 品质升阶（绝不发牛奶）、全房清弹脉冲与非致死锁血保护。
+[*][b]#28 里游魂 (T. Lost) — 破碎圣光 / Shattered Sanctity[/b]：无伤清房叠圣光破界；连 5 房掉神圣卡；碎盾耗半层引爆全屏天罚与 3 秒无敌。
+[*][b]#29 里莉莉丝 (T. Lilith) — 脐带鞭挞 / Umbilical Scourge[/b]：连鞭叠节拍增伤/射程/拉长弹道并消弹；第 5 鞭 2.5× 交叉双鞭十字斩与防深渊聚怪。
+[*][b]#30 里店长 (T. Keeper) — 血汗黑卡 / Sovereign Black Card[/b]：购物永久叠伤速且 35% 半价/免单返现；商店增高阶位；连捡 5 限时币 6 发穿甲金弹。
+[*][b]#31 里亚玻伦 (T. Apollyon) — 末日蝗灾 / Plague of the Abyss[/b]：深渊按品质生 1–3 只必带 5 种灾厄变异蝗虫；每 6 杀孵本层工蜂蝗。
+[*][b]#32 里遗骸 (T. Forgotten) — 流星骨陨 / Meteoric Ossuary[/b]：抛骨增速穿透并引爆随距加成的陨石骨刺波；接骨 3 秒投掷狂潮自动弹射。
+[*][b]#33 里伯大尼 (T. Bethany) — 所罗门封印 / Seal of Solomon[/b]：鬼火进房回满带微盾；每碎 3 个融合永生核心星火；开书触发全队齐射。
+[*][b]#34 里雅各 (T. Jacob) — 断罪铁索 / Chains of Reckoning[/b]：黑以扫留炼狱火径 2× 冲伤并掉减冷却碎片；每层 1 次铁索弹反自动保命钉死 3 秒。
+[/list]
+[/spoiler]
+
+[h2]🌐 English Summary[/h2]
+[list]
+[*][b]34/34 Characters[/b]: Every Normal and Tainted character has an exclusive Quality 5 soulbound relic with custom gameplay mechanics and curated base stats.
+[*][b]Acquisition[/b]: Ultra-rare natural ascension in character-matched rare pools + [b]Mom's Apex Altar[/b] pity system after Mom (dynamic non-lethal cost, never sacrifices quest items).
+[*][b]Polish[/b]: Golden-violet aura VFX, Awakening Giantbook + SFX, native EID crimson-gold [b][5][/b] quality shield, bilingual EN/CN EID text, MCM settings, and full 16×16 Pause Menu / Death Screen / Collection Page icons.
+[*][b]Compatibility[/b]: Requires [b]REPENTOGON[/b] (both Repentance 1.0.12e & Repentance+ supported).
+[/list]
+
+[h2]💬 开源与反馈 / Source Code & Feedback[/h2]
+本 Mod 已在 GitHub 开源（MIT License），欢迎在评论区或 GitHub Issues 反馈真机 Bug 与平衡建议：
+[url=https://github.com/April142521/Isaac-ApexRelics]https://github.com/April142521/Isaac-ApexRelics[/url]
