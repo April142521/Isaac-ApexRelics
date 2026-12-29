@@ -16,8 +16,14 @@
 12. `MC_ENTITY_TAKE_DMG` 伤害倍率放大在 REPENTOGON（含 `1.0.12e` 与 `Rep+`）应直接返回 `{ Damage = ... }` 原地修改，禁止取消后重派 `TakeDamage` 导致双触发或丢失第 7 参数 `extraSource`。
 13. `EntityLaser.ShootAngle(..., player)` 默认追踪玩家，需定点停留在目标处时必须立即设置 `beam.DisableFollowParent = true`；激光受击 `source.Entity` 常为玩家本体，须同时校验 `extraSource` 与非连锁激光状态。
 14. 原版枚举易错拼写与含义：`TearVariant.SCHYTHE = 8`、`CollectibleType.COLLECTIBLE_MOMS_CONTACTS = 110`、`EntityFlag.FLAG_FRIENDLY = 1 << 29`、`GridEntityType.GRID_ROCKB = 3` 为不可破坏金属块。
+15. `AddInnateCollectible` 跨退出不持久化且无 `GetInnateCollectibleNum`（`1.0.12e` 须经 `GetCollectibleNum(id,false,false)-GetCollectibleNum(id,false,true)` 计数且禁传负数给未持有项，`Rep+` 走 `GetInnateCollectibleCount`/`RemoveInnateCollectible`）；`MC_PRE_PICKUP_MORPH` 无可选过滤参数须传 `nil`；`MC_POST_FIRE_BONE_CLUB` 仅生成骨棒时触发（挥/抛须走 `MC_POST_KNIFE_UPDATE`）；热续档前须在 `MC_PRE_GAME_EXIT` 复位 `gameStarted`。
 
 ## 变更与排错记录
+
+- **2026-12-29｜Phase 2B 表角色 #10/#12–#17 补齐、统一基础属性与双轮终审修复（v0.3.0）**
+  - 新增 `scripts/core/base_stats.lua` 与全 34 角色 `registry.lua` 精准手感基础属性及 EID 绿字首行；补齐剩余 7 位表角色（#10 伊甸、#12 莉莉丝、#13 店长、#14 亚玻伦、#15 遗骸、#16 伯大尼、#17 雅各与以扫），全部 17 位表角色完结并升级 `v0.3.0`（20/34）。
+  - 双轮独立审查共修复 6 Critical + 7 Important 真机问题：封装双版本 `Compat` 隐藏道具读写与沙漏回收、修正 `MC_PRE_PICKUP_MORPH` 过滤参数、过滤伊甸隐藏 `DAMOCLES_PASSIVE`/锁定项并增 `floorGen` 与 `PoolManager.WithSuppressedAscension`、骨棒挥/抛迁移 `MC_POST_KNIFE_UPDATE`、伯大尼退房/退出守卫与防三叠伤/防续档翻倍血量、雅各以扫消除 60-FPS 缓存循环、联机虚空归属与热续档 `MC_PRE_GAME_EXIT` 复位。
+  - 全量验证通过：`validate_mod.py`、`1.0.12e`（32/32 套件 239/239）、`repentance_plus`（32/32 套件 239/239）与 `build.ps1`（`ApexRelics-v0.3.0-normal-complete.zip`，80/80 POSIX 项，0 禁用项）。
 
 - **2026-12-27｜Phase 2A 表角色 #3–#9 实装与终审修复（v0.2.0）**
   - 提炼共享层 `scripts/core/utils.lua`、补齐双版本 Mock 并完成 7 位表角色遗物（#3 该隐、#4 犹大、#5 小蓝人、#6 夏娃、#7 参孙、#8 阿撒泻勒、#9 拉撒路），`main.lua` 累计接入 13 位角色并升级 `v0.2.0`。
