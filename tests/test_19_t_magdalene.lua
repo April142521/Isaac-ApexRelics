@@ -1,0 +1,191 @@
+local T = require("tests.mock_isaac")
+
+local function loadFresh(name)
+    package.loaded[name] = nil
+    return require(name)
+end
+
+local function approxEqual(a, b, eps)
+    return math.abs(a - b) <= (eps or 1e-4)
+end
+
+local function setupModule()
+    T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+    local Compat = loadFresh("scripts.core.compat")
+    local Registry = loadFresh("scripts.core.registry")
+    local SaveManager = loadFresh("scripts.core.save_manager")
+    local Utils = loadFresh("scripts.core.utils")
+    local Ardour = loadFresh("scripts.items.tainted.19_t_magdalene")
+
+    Registry.ResolveItemIds()
+    local mod = RegisterMod("TestTMagdalene", 1)
+    SaveManager.Init(mod)
+    Ardour.Init(mod, {
+        Compat = Compat,
+        Registry = Registry,
+        SaveManager = SaveManager,
+        Utils = Utils,
+    })
+    T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, false)
+    return Ardour, Registry, SaveManager, mod
+end
+
+return {
+    test_hug_damage_scales_with_total_red_hearts_including_decaying = function()
+        local Ardour, Registry = setupModule()
+        local def = Registry.GetByKey("t_magdalene")
+        local player = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE_B, {
+            hearts = 10, -- 5 full hearts (2 permanent + 3 decaying)
+            maxHearts = 10,
+            damage = 4.0,
+            position = Vector(300, 260),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        assert(approxEqual(Ardour.GetHugDamageMult(10), 2.25, 1e-4), "Expected 2.25x hug mult at 10 half-hearts")
+        assert(approxEqual(Ardour.GetHugDamageMult(24), 3.5, 1e-4), "Expected hug mult capped at 3.5x")
+
+        -- Hug melee hit (DAMAGE_SPAWN_TEMP_HEART) scales cleanly in-place via MC_ENTITY_TAKE_DMG
+        local target = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(320, 260), 100)
+        target:TakeDamage(10.0, DamageFlag.DAMAGE_SPAWN_TEMP_HEART, { Entity = player }, 0)
+        assert(approxEqual(target.HitPoints, 100 - 22.5, 1e-3),
+            "Expected 22.5 scaled hug damage (remaining 77.5 HP), got " .. tostring(target.HitPoints))
+
+        -- Normal tear damage is NOT hug-multiplied
+        local tear = T.SpawnTear(Vector(300, 260), Vector(10, 0), player, { damage = 5.0 })
+        local target2 = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(460, 260), 100)
+        target2:TakeDamage(5.0, 0, { Entity = tear }, 0)
+        assert(approxEqual(target2.HitPoints, 95.0, 1e-3),
+            "Regular tear damage must not receive hug multiplier, got HP " .. tostring(target2.HitPoints))
+    end,
+
+    test_hug_collision_extends_iframes_and_unleashes_heartbreak_shockwave_without_recursion = function()
+        local Ardour, Registry = setupModule()
+        local def = Registry.GetByKey("t_magdalene")
+        local player = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE_B, {
+            hearts = 10, -- 6 decaying half-hearts -> radius 75 + 60 = 135
+            maxHearts = 10,
+            damage = 5.0,
+            position = Vector(300, 260),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        assert(approxEqual(Ardour.GetShockwaveRadius(6), 135.0, 1e-4))
+
+        local hugTarget = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(315, 260), 100)
+        local bystander = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(410, 260), 100) -- dist 110 <= 135
+        local farEnemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(520, 260), 100)  -- dist 220 > 135
+        local nearProj = T.SpawnProjectile(Vector(360, 260), Vector(-2, 0), bystander)
+        local farProj = T.SpawnProjectile(Vector(520, 260), Vector(-2, 0), farEnemy)
+
+        T.TriggerPlayerCollision(player, hugTarget, false)
+
+        assert(player:GetDamageCooldown() >= 45, "Expected hug collision to extend i-frames >= 45")
+        assert(not nearProj:Exists() and nearProj._dieCalls == 0, "Shockwave must delete nearby shots via Remove()")
+        assert(farProj:Exists(), "Distant projectile outside shockwave radius must remain")
+        local expectedShockDmg = 5.0 * (1.2 + 6 * 0.12) -- 9.6
+        assert(approxEqual(bystander.HitPoints, 100 - expectedShockDmg, 1e-3),
+            "Expected bystander to take single shockwave hit (" .. expectedShockDmg .. "), got HP " .. tostring(bystander.HitPoints))
+        assert(approxEqual(farEnemy.HitPoints, 100, 1e-3), "Far enemy must take 0 shockwave damage")
+    end,
+
+    test_decaying_hearts_scale_move_speed_and_respect_birthright = function()
+        local Ardour, Registry = setupModule()
+        local def = Registry.GetByKey("t_magdalene")
+        local player = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE_B, {
+            hearts = 4, -- 2 permanent hearts, 0 decaying
+            maxHearts = 10,
+            moveSpeed = 1.0,
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        player.MoveSpeed = 1.0
+        player:AddCacheFlags(CacheFlag.CACHE_SPEED)
+        player:EvaluateItems()
+        assert(approxEqual(player.MoveSpeed, 1.0, 1e-4), "Expected +0 speed at 0 decaying hearts")
+
+        -- Raise to 10 half-hearts (6 decaying -> +0.24 speed)
+        player:AddHearts(6)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        player.MoveSpeed = 1.0
+        player:AddCacheFlags(CacheFlag.CACHE_SPEED)
+        player:EvaluateItems()
+        assert(approxEqual(player.MoveSpeed, 1.24, 1e-4), "Expected +0.24 speed for 6 decaying half-hearts, got " .. tostring(player.MoveSpeed))
+
+        -- With Birthright, permanent threshold rises to 6 -> 10 half-hearts means 4 decaying (+0.16)
+        player:AddCollectible(CollectibleType.COLLECTIBLE_BIRTHRIGHT, 0, true)
+        assert(Ardour.GetDecayingHalfHearts(player) == 4)
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, player)
+        player.MoveSpeed = 1.0
+        player:AddCacheFlags(CacheFlag.CACHE_SPEED)
+        player:EvaluateItems()
+        assert(approxEqual(player.MoveSpeed, 1.16, 1e-4), "Expected +0.16 speed with Birthright, got " .. tostring(player.MoveSpeed))
+    end,
+
+    test_boss_and_high_hp_damage_shakes_loose_temporary_red_hearts = function()
+        local _Ardour, Registry = setupModule()
+        local def = Registry.GetByKey("t_magdalene")
+        local player = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE_B, {
+            hearts = 6,
+            maxHearts = 10,
+            damage = 5.0,
+            position = Vector(200, 260),
+        })
+        player:AddCollectible(def.itemId, 0, true)
+
+        local tear = T.SpawnTear(player.Position, Vector(10, 0), player, { damage = 25.0 })
+        local boss = T.AddEnemy(EntityType.ENTITY_MONSTRO, 0, Vector(360, 260), 300, { isBoss = true, maxHp = 300 })
+        -- Boss threshold = clamp(300 * 0.14 = 42, 35, 110) = 42
+
+        boss:TakeDamage(25.0, 0, { Entity = tear }, 0)
+        assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_HEART) == 0,
+            "Should not drop heart before reaching threshold")
+
+        boss:TakeDamage(25.0, 0, { Entity = tear }, 0) -- cumulative 50 >= 42 -> drops 1 temp half heart
+        local hearts = Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_HEART)
+        assert(#hearts == 1, "Expected 1 shaken temporary heart on crossing boss threshold, got " .. #hearts)
+        assert(hearts[1].SubType == HeartSubType.HEART_HALF, "Expected HEART_HALF subtype")
+        assert(hearts[1].Timeout == 90, "Expected temporary heart Timeout == 90, got " .. tostring(hearts[1].Timeout))
+
+        -- Low-HP enemy (MaxHitPoints = 20) does NOT shake loose hearts
+        local weak = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(420, 260), 20, { maxHp = 20 })
+        weak:TakeDamage(15.0, 0, { Entity = tear }, 0)
+        assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_HEART) == 1)
+
+        -- High-HP non-boss (MaxHitPoints = 80, threshold = 36) shakes loose a temporary heart
+        T.AdvanceFrames(20)
+        local tank = T.AddEnemy(EntityType.ENTITY_CLOTTY, 0, Vector(460, 260), 80, { maxHp = 80 })
+        tank:TakeDamage(40.0, 0, { Entity = tear }, 0)
+        assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_HEART) == 2,
+            "Expected high-HP enemy to drop temporary heart upon crossing threshold")
+    end,
+
+    test_non_holder_isolation_and_warm_continue_reset = function()
+        local _Ardour, _Registry, SaveManager = setupModule()
+        local nonHolder = T.CreatePlayer(PlayerType.PLAYER_MAGDALENE_B, {
+            hearts = 10,
+            maxHearts = 10,
+            moveSpeed = 1.0,
+            position = Vector(300, 260),
+        })
+        local boss = T.AddEnemy(EntityType.ENTITY_MONSTRO, 0, Vector(310, 260), 200, { isBoss = true, maxHp = 200 })
+
+        T.FireCallback(ModCallbacks.MC_POST_PEFFECT_UPDATE, nil, nonHolder)
+        nonHolder:AddCacheFlags(CacheFlag.CACHE_SPEED)
+        nonHolder:EvaluateItems()
+        assert(approxEqual(nonHolder.MoveSpeed, 1.0, 1e-4))
+
+        boss:TakeDamage(50.0, DamageFlag.DAMAGE_SPAWN_TEMP_HEART, { Entity = nonHolder }, 0)
+        assert(approxEqual(boss.HitPoints, 150.0, 1e-3), "Non-holder must not scale hug damage")
+        assert(#Isaac.FindByType(EntityType.ENTITY_PICKUP, PickupVariant.PICKUP_HEART) == 0)
+
+        local slot = SaveManager.GetRunState().players[SaveManager.GetPlayerSlotKey(nonHolder)]
+        assert(slot == nil or slot.relicData == nil or slot.relicData.t_magdalene == nil,
+            "Non-holder must not allocate empty SaveManager relicData")
+
+        -- Warm Continue cycle cleanly clears state without throwing
+        T.FireCallback(ModCallbacks.MC_PRE_GAME_EXIT, nil, true)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+    end,
+}
