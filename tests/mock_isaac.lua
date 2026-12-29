@@ -509,14 +509,22 @@ local function installEnums(profile)
         MC_POST_PICKUP_SHOP_PURCHASE = 1062,
         MC_PRE_USE_PILL = 1065,
         MC_GET_SHOP_ITEM_PRICE = 1066,
+        MC_PRE_PLAYER_TRIGGER_ROOM_CLEAR = 1069,
         MC_PRE_PLAYER_ADD_COSTUME = 1070,
+        MC_PRE_PLAYER_APPLY_INNATE_COLLECTIBLE_NUM = 1092,
         -- Real REPENTOGON 1.0.12e ID is 1101; remapped in mock to avoid collision with Rep+ MC_TRY_ADD_TO_BAG_OF_CRAFTING.
         MC_POST_GRID_ENTITY_SPAWN = 1104,
         MC_POST_SLOT_UPDATE = 1122,
         MC_POST_DEVIL_CALCULATE = 1133,
         MC_PRE_LASER_UPDATE = 1167,
+        MC_EVALUATE_FAMILIAR_MULTIPLIER = 1225,
+        MC_POST_PICKUP_COLLISION = 1239,
         MC_POST_LASER_COLLISION = 1249,
+        MC_PICKUP_GET_COIN_VALUE = 1250,
+        MC_POST_FAMILIAR_FIRE_PROJECTILE = 1252,
+        MC_POST_FIRE_BONE_CLUB = 1254,
         MC_POST_FIRE_BRIMSTONE = 1255,
+        MC_PRE_PICKUP_VOIDED = 1265,
         MC_POST_GRID_ENTITY_POOP_UPDATE = 1413,
         MC_PRE_PLAYER_REVIVE = 1481,
     }
@@ -618,7 +626,9 @@ local function installEnums(profile)
         COLLECTIBLE_MAGIC_MUSHROOM = 12,
         COLLECTIBLE_BREAKFAST = 25,
         COLLECTIBLE_BOOK_OF_BELIAL = 34,
+        COLLECTIBLE_TAMMYS_HEAD = 38,
         COLLECTIBLE_YUM_HEART = 45,
+        COLLECTIBLE_SHOOP_DA_WHOOP = 49,
         COLLECTIBLE_CHARM_VAMPIRE = 62,
         COLLECTIBLE_BOOK_OF_REVELATIONS = 78,
         COLLECTIBLE_SPIDER_BITE = 89,
@@ -630,6 +640,7 @@ local function installEnums(profile)
         COLLECTIBLE_PRAYER_CARD = 146,
         COLLECTIBLE_TOUGH_LOVE = 150,
         COLLECTIBLE_BLOODY_LUST = 157,
+        COLLECTIBLE_CRACK_THE_SKY = 160,
         COLLECTIBLE_POLYPHEMUS = 169,
         COLLECTIBLE_SACRED_HEART = 182,
         COLLECTIBLE_MOMS_EYESHADOW = 200,
@@ -662,12 +673,18 @@ local function installEnums(profile)
         COLLECTIBLE_BOX_OF_FRIENDS = 357,
         COLLECTIBLE_INCUBUS = 360,
         COLLECTIBLE_CHAOS = 402,
+        COLLECTIBLE_DEEP_POCKETS = 416,
         COLLECTIBLE_GLOWING_HOUR_GLASS = 422,
+        COLLECTIBLE_PLAN_C = 475,
         COLLECTIBLE_VOID = 477,
+        COLLECTIBLE_CLICKER = 482,
         COLLECTIBLE_METRONOME = 488,
+        COLLECTIBLE_BLACK_HOLE = 512,
+        COLLECTIBLE_DAMOCLES = 577,
         COLLECTIBLE_BOOK_OF_VIRTUES = 584,
         COLLECTIBLE_ETERNAL_D6 = 609,
         COLLECTIBLE_BIRTHRIGHT = 619,
+        COLLECTIBLE_GENESIS = 622,
         COLLECTIBLE_DEATH_CERTIFICATE = 628,
         COLLECTIBLE_R_KEY = 636,
         COLLECTIBLE_C_SECTION = 678,
@@ -888,7 +905,10 @@ local function installEnums(profile)
         TEAR_FEAR = 1 << 20,
         TEAR_BURN = 1 << 22,
         TEAR_SHIELDED = 1 << 26,
-        -- Fengari uses 32-bit signed Lua integers (1 << 43 overflows to 0); map to unused bit 30 in mock.
+        -- Fengari uses 32-bit signed Lua integers (real BitSet128 bits >=31 overflow); map to unused low bits in mock.
+        TEAR_LIGHT_FROM_HEAVEN = 1 << 27,
+        TEAR_MIDAS = 1 << 28,
+        TEAR_RIFT = 1 << 29,
         TEAR_GREED_COIN = 1 << 30,
     }
 
@@ -897,16 +917,19 @@ local function installEnums(profile)
         SOUND_BLOOD_LASER = 7,
         SOUND_GOLD_HEART = 15,
         SOUND_HOLY = 18,
-        SOUND_PENNYPICKUP = 22,
-        SOUND_POWERUP1 = 128,
-        SOUND_POWERUP_SPEWER = 132,
-        SOUND_SUPERHOLY = 266,
-        SOUND_HOLY_MANTLE = 415,
-        SOUND_THUMBSUP = 267,
-        SOUND_THUMBS_DOWN = 268,
-        SOUND_EXPLOSION_STRONG = 29,
         SOUND_DEVILROOM_APPEAR = 27,
         SOUND_ANGEL_ROOM = 28,
+        SOUND_EXPLOSION_STRONG = 29,
+        SOUND_BLACK_POOF = 80,
+        SOUND_POWERUP1 = 128,
+        SOUND_POWERUP_SPEWER = 132,
+        SOUND_LIGHTBOLT = 172,
+        SOUND_PENNYPICKUP = 234,
+        SOUND_SUPERHOLY = 266,
+        SOUND_THUMBSUP = 267,
+        SOUND_THUMBS_DOWN = 268,
+        SOUND_HOLY_MANTLE = 415,
+        SOUND_BONE_SNAP = 462,
     }
 
     _G.PillColor = {
@@ -1229,6 +1252,7 @@ local function installEnums(profile)
         CREEP_RED = 22,
         PLAYER_CREEP_HOLYWATER_TRAIL = 54,
         DICE_FLOOR = 76,
+        BLACK_HOLE = 107,
     }
 
     _G.EntityFlag = {
@@ -1387,9 +1411,37 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetData() return self._data end
     function EntityPlayerMT:ToPlayer() return self end
     function EntityPlayerMT:GetOtherTwin() return self._otherTwin end
+    function EntityPlayerMT:SetOtherTwin(twin)
+        self._otherTwin = twin
+        if twin ~= nil and self._mainTwin == nil then
+            self._mainTwin = self
+        end
+    end
+    function EntityPlayerMT:GetMainTwin() return self._mainTwin or self end
+    function EntityPlayerMT:SetMainTwin(main) self._mainTwin = main end
     function EntityPlayerMT:GetFlippedForm() return self._flippedForm end
     function EntityPlayerMT:GetSubPlayer() return self._subPlayer end
+    function EntityPlayerMT:SetSubPlayer(sub) self._subPlayer = sub end
     function EntityPlayerMT:GetControllerIndex() return self._controllerIndex end
+    function EntityPlayerMT:AddInnateCollectible(id, amount)
+        if type(id) ~= "number" or id <= 0 then
+            return
+        end
+        local delta = (amount == nil) and 1 or amount
+        self._innateCollectibles = self._innateCollectibles or {}
+        local nextVal = (self._innateCollectibles[id] or 0) + delta
+        if nextVal <= 0 then
+            self._innateCollectibles[id] = nil
+        else
+            self._innateCollectibles[id] = nextVal
+        end
+    end
+    function EntityPlayerMT:GetInnateCollectibleNum(id)
+        if type(id) ~= "number" or id <= 0 then
+            return 0
+        end
+        return (self._innateCollectibles and self._innateCollectibles[id]) or 0
+    end
     function EntityPlayerMT:GetCollectibleNum(id, _ignoreModifiers, ignoreSpoof)
         local owned = self._collectibles[id] or 0
         if ignoreSpoof == true then
@@ -1452,16 +1504,39 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:AddHearts(n) self._hearts = math.max(0, math.min(self:GetEffectiveMaxHearts(), self._hearts + n)) end
     function EntityPlayerMT:AddMaxHearts(n)
         self._maxHearts = math.max(0, self._maxHearts + n)
-        if self._hearts > self._maxHearts then self._hearts = self._maxHearts end
+        local effMax = self:GetEffectiveMaxHearts()
+        if self._hearts > effMax then self._hearts = effMax end
     end
     function EntityPlayerMT:GetSoulHearts() return self._soulHearts end
     function EntityPlayerMT:AddSoulHearts(n) self._soulHearts = math.max(0, self._soulHearts + n) end
+    function EntityPlayerMT:AddBlackHearts(n)
+        local delta = math.floor(n or 0)
+        if delta == 0 then return end
+        self._soulHearts = math.max(0, (self._soulHearts or 0) + delta)
+        if delta > 0 then
+            local full = math.max(1, math.ceil(delta / 2))
+            local slot = math.max(0, math.ceil(self._soulHearts / 2) - 1)
+            local mask = self._blackHeartsMask or 0
+            for i = 0, full - 1 do
+                local bitIdx = math.max(0, math.min(11, slot - i))
+                mask = mask | (1 << bitIdx)
+            end
+            self._blackHeartsMask = mask
+        end
+    end
     function EntityPlayerMT:GetBoneHearts() return self._boneHearts end
     function EntityPlayerMT:AddBoneHearts(n) self._boneHearts = math.max(0, self._boneHearts + n) end
     function EntityPlayerMT:GetBlackHearts() return self._blackHeartsMask or 0 end
     function EntityPlayerMT:GetEternalHearts() return self._eternalHearts or 0 end
+    function EntityPlayerMT:GetMaxCoins()
+        if CollectibleType ~= nil and CollectibleType.COLLECTIBLE_DEEP_POCKETS ~= nil
+            and self:HasCollectible(CollectibleType.COLLECTIBLE_DEEP_POCKETS) then
+            return 999
+        end
+        return self._maxCoins or 99
+    end
     function EntityPlayerMT:GetNumCoins() return self._coins end
-    function EntityPlayerMT:AddCoins(n) self._coins = math.max(0, math.min(self._maxCoins, self._coins + n)) end
+    function EntityPlayerMT:AddCoins(n) self._coins = math.max(0, math.min(self:GetMaxCoins(), self._coins + n)) end
     function EntityPlayerMT:GetNumBombs() return self._bombs end
     function EntityPlayerMT:AddBombs(n) self._bombs = math.max(0, self._bombs + n) end
     function EntityPlayerMT:GetNumKeys() return self._keys end
@@ -1486,6 +1561,37 @@ function MockIsaac.Reset(profile)
     function EntityPlayerMT:GetActiveItem(slot) return self._activeItems[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
     function EntityPlayerMT:GetActiveCharge(slot) return self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] or 0 end
     function EntityPlayerMT:SetActiveCharge(c, slot) self._activeCharges[slot or ActiveSlot.SLOT_PRIMARY] = c end
+    function EntityPlayerMT:GetBatteryCharge(slot) return (self._batteryCharges and self._batteryCharges[slot or ActiveSlot.SLOT_PRIMARY]) or 0 end
+    function EntityPlayerMT:GetMaxCharge(slot)
+        slot = slot or ActiveSlot.SLOT_PRIMARY
+        local activeId = self:GetActiveItem(slot)
+        if type(activeId) ~= "number" or activeId <= 0 then
+            return 0
+        end
+        if self._maxCharges and type(self._maxCharges[slot]) == "number" then
+            return self._maxCharges[slot]
+        end
+        local cfg = state.itemsById[activeId]
+        if cfg and type(cfg.MaxCharges) == "number" and cfg.MaxCharges > 0 then
+            return cfg.MaxCharges
+        end
+        return 6
+    end
+    function EntityPlayerMT:NeedsCharge(slot)
+        slot = slot or ActiveSlot.SLOT_PRIMARY
+        local activeId = self:GetActiveItem(slot)
+        if type(activeId) ~= "number" or activeId <= 0 then
+            return false
+        end
+        return self:GetActiveCharge(slot) < self:GetMaxCharge(slot)
+    end
+    function EntityPlayerMT:AddWisp(collectibleId, pos, _adjustOrbitLayer)
+        local spawnPos = pos or self.Position or VectorCtor(320, 280)
+        return MockIsaac.SpawnFamiliar(FamiliarVariant.WISP, collectibleId or 0, spawnPos, self, {
+            maxHp = 4,
+            hp = 4,
+        })
+    end
     function EntityPlayerMT:AddActiveCharge(charge, slot, _flashHUD, overcharge, _force)
         slot = slot or ActiveSlot.SLOT_PRIMARY
         local activeId = self:GetActiveItem(slot)
@@ -1650,7 +1756,71 @@ function MockIsaac.Reset(profile)
         end
         return true
     end
+    function EntityPickupMT:TriggerTheresOptionsPickup()
+        local group = self.OptionsPickupIndex or 0
+        if group == 0 then
+            return
+        end
+        local toRemove = {}
+        for _, ent in ipairs(state.entities) do
+            if ent ~= self and not ent._removed and ent.Type == EntityType.ENTITY_PICKUP
+                and (ent.OptionsPickupIndex or 0) == group then
+                toRemove[#toRemove + 1] = ent
+            end
+        end
+        for _, ent in ipairs(toRemove) do
+            ent:Remove()
+        end
+    end
     _G.EntityPickup = EntityPickupMT
+
+    local EntityFamiliarMT = {}
+    EntityFamiliarMT.__index = EntityFamiliarMT
+    function EntityFamiliarMT:GetData() return self._data end
+    function EntityFamiliarMT:GetSprite() return self._sprite end
+    function EntityFamiliarMT:ToFamiliar() return self end
+    function EntityFamiliarMT:Exists() return not self._removed end
+    function EntityFamiliarMT:GetMultiplier()
+        if self._cachedMultiplier == nil then
+            self._cachedMultiplier = MockIsaac.TriggerFamiliarMultiplier(self, 1.0)
+        end
+        return self._cachedMultiplier
+    end
+    function EntityFamiliarMT:InvalidateCachedMultiplier()
+        self._cachedMultiplier = nil
+    end
+    function EntityFamiliarMT:TakeDamage(amount, flags, source, countdown)
+        local dmgAmount = amount or 0
+        local dmgFlags = flags or 0
+        local dmgCountdown = countdown or 0
+        local res = MockIsaac.FireCallback(ModCallbacks.MC_ENTITY_TAKE_DMG, self.Type, self, dmgAmount, dmgFlags, source, dmgCountdown)
+        if res == false then
+            return false
+        elseif type(res) == "table" and res.Damage ~= nil then
+            dmgAmount = res.Damage
+        end
+        self.HitPoints = math.max(0, (self.HitPoints or 1) - dmgAmount)
+        MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_TAKE_DMG, self.Type, self, dmgAmount, dmgFlags, source, dmgCountdown)
+        if self.HitPoints <= 0 and not self._removed then
+            MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_KILL, self.Type, self)
+            self:Remove()
+        end
+        return true
+    end
+    function EntityFamiliarMT:Remove()
+        if self._removed then
+            return
+        end
+        self._removed = true
+        for i, e in ipairs(state.entities) do
+            if e == self then
+                table.remove(state.entities, i)
+                break
+            end
+        end
+        MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_REMOVE, self.Type, self)
+    end
+    _G.EntityFamiliar = EntityFamiliarMT
 
     local EntityTearMT = {}
     EntityTearMT.__index = EntityTearMT
@@ -2350,6 +2520,8 @@ function MockIsaac.CreatePlayer(playerType, opts)
         _keys = opts.keys or 1,
         _activeItems = opts.activeItems or {},
         _activeCharges = opts.activeCharges or {},
+        _batteryCharges = opts.batteryCharges or {},
+        _maxCharges = opts.maxCharges or {},
         _cards = opts.cards or {},
         _pills = opts.pills or {},
         _invincible = opts.invincible == true,
@@ -2575,6 +2747,117 @@ function MockIsaac.TriggerDevilCalculate(chance)
     return MockIsaac.FireCallback(ModCallbacks.MC_POST_DEVIL_CALCULATE, nil, chance)
 end
 
+function MockIsaac.SpawnFamiliar(variant, subType, pos, player, opts)
+    opts = opts or {}
+    local spawnPos = pos or (player and player.Position) or Vector(320, 280)
+    local familiar = setmetatable({
+        Type = EntityType.ENTITY_FAMILIAR,
+        Variant = variant or FamiliarVariant.INCUBUS,
+        SubType = subType or 0,
+        Position = Vector(spawnPos.X, spawnPos.Y),
+        Velocity = opts.velocity or Vector(0, 0),
+        Player = player,
+        SpawnerEntity = player,
+        Parent = opts.parent,
+        MaxHitPoints = opts.maxHp or 4,
+        HitPoints = opts.hp or opts.maxHp or 4,
+        OrbitDistance = opts.orbitDistance or Vector(40, 40),
+        OrbitLayer = opts.orbitLayer or 0,
+        InitSeed = opts.seed or MockIsaac._allocSeed(),
+        Index = MockIsaac._allocIndex(),
+        _data = {},
+        _sprite = Sprite(),
+        _removed = false,
+        _cachedMultiplier = nil,
+    }, EntityFamiliar)
+    table.insert(state.entities, familiar)
+    MockIsaac.FireCallback(ModCallbacks.MC_FAMILIAR_INIT, familiar.Variant, familiar)
+    return familiar
+end
+
+function MockIsaac.TriggerFamiliarMultiplier(familiar, baseMult)
+    local mult = (type(baseMult) == "number") and baseMult or 1.0
+    if not familiar then
+        return mult
+    end
+    local list = state.callbacks[ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER]
+    if not list then
+        return mult
+    end
+    for _, entry in ipairs(list) do
+        if entry.param == nil or familiar.Variant == nil or entry.param == familiar.Variant then
+            local res = entry.fn(entry.mod, familiar, mult, familiar.Player)
+            if type(res) == "number" then
+                mult = res
+            end
+        end
+    end
+    return mult
+end
+
+function MockIsaac.TriggerFamiliarFireProjectile(tear, familiar)
+    if not tear then return nil end
+    if familiar ~= nil and tear.SpawnerEntity == nil then
+        tear.SpawnerEntity = familiar
+    end
+    local famVariant = familiar and familiar.Variant or nil
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_FAMILIAR_FIRE_PROJECTILE, famVariant, tear)
+end
+
+function MockIsaac.TriggerFireBoneClub(knife, player)
+    local club = knife
+    if club == nil then
+        club = {
+            Type = EntityType.ENTITY_KNIFE,
+            Variant = 1,
+            SubType = 0,
+            Position = (player and player.Position) or Vector(320, 280),
+            Velocity = Vector(0, 0),
+            SpawnerEntity = player,
+            Parent = player,
+            InitSeed = MockIsaac._allocSeed(),
+            Index = MockIsaac._allocIndex(),
+            _data = {},
+            GetData = function(self) return self._data end,
+            Exists = function() return true end,
+        }
+    end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_FIRE_BONE_CLUB, nil, club)
+end
+
+function MockIsaac.TriggerPickupVoided(pickup, isBlackRune)
+    if not pickup then return nil end
+    return MockIsaac.FireCallback(ModCallbacks.MC_PRE_PICKUP_VOIDED, pickup.Variant, pickup, isBlackRune == true)
+end
+
+function MockIsaac.TriggerEntityRemove(entity)
+    if not entity then return nil end
+    if not entity._removed then
+        entity._removed = true
+        for i, e in ipairs(state.entities) do
+            if e == entity then
+                table.remove(state.entities, i)
+                break
+            end
+        end
+    end
+    return MockIsaac.FireCallback(ModCallbacks.MC_POST_ENTITY_REMOVE, entity.Type, entity)
+end
+
+function MockIsaac.TriggerPreChangeRoom()
+    return MockIsaac.FireCallback(ModCallbacks.MC_PRE_CHANGE_ROOM)
+end
+
+function MockIsaac.TriggerPickupCollision(pickup, collider, low)
+    if not pickup then return nil end
+    local pre = MockIsaac.FireCallback(ModCallbacks.MC_PRE_PICKUP_COLLISION, pickup.Variant, pickup, collider, low == true)
+    if pre == false then
+        return false
+    end
+    MockIsaac.FireCallback(ModCallbacks.MC_POST_PICKUP_COLLISION, pickup.Variant, pickup, collider, low == true)
+    return pre
+end
+
 function MockIsaac.SpawnTear(pos, vel, spawner, opts)
     opts = opts or {}
     local tear = setmetatable({
@@ -2619,9 +2902,28 @@ function MockIsaac.SpawnProjectile(pos, vel, spawner, opts)
 end
 
 function MockIsaac.FireCallback(callbackId, param, ...)
+    -- Faithfully mirror REPENTOGON rgon_changelog.txt: AddInnateCollectible does not persist across Save & Continue.
+    if callbackId == ModCallbacks.MC_POST_GAME_STARTED and select(1, ...) == true then
+        for _, p in ipairs(state.players) do
+            p._innateCollectibles = {}
+        end
+    end
     local list = state.callbacks[callbackId]
     if not list then
         return nil
+    end
+    if callbackId == ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER then
+        local familiar, mult, player = ...
+        mult = (type(mult) == "number") and mult or 1.0
+        for _, entry in ipairs(list) do
+            if entry.param == nil or param == nil or entry.param == param then
+                local res = entry.fn(entry.mod, familiar, mult, player)
+                if type(res) == "number" then
+                    mult = res
+                end
+            end
+        end
+        return mult
     end
     if callbackId == ModCallbacks.MC_ENTITY_TAKE_DMG then
         local n = select("#", ...)

@@ -299,6 +299,74 @@ function Utils.PlaySound(soundId, volume, pitch)
     end
 end
 
+function Utils.ResolveOwnerPlayer(entity)
+    if entity == nil then
+        return nil
+    end
+    local seen = {}
+    local function walk(cur, depth)
+        if cur == nil or depth > 3 or seen[cur] then
+            return nil
+        end
+        seen[cur] = true
+        if type(cur.ToPlayer) == "function" then
+            local okPlayer, player = pcall(cur.ToPlayer, cur)
+            if okPlayer and player ~= nil then
+                return player
+            end
+        end
+        local okFamPlayer, famPlayer = pcall(function()
+            return cur.Player
+        end)
+        if okFamPlayer and famPlayer ~= nil then
+            local resolved = walk(famPlayer, depth + 1)
+            if resolved ~= nil then
+                return resolved
+            end
+        end
+        local okSpawner, spawner = pcall(function()
+            return cur.SpawnerEntity
+        end)
+        if okSpawner and spawner ~= nil then
+            local resolved = walk(spawner, depth + 1)
+            if resolved ~= nil then
+                return resolved
+            end
+        end
+        local okParent, parent = pcall(function()
+            return cur.Parent
+        end)
+        if okParent and parent ~= nil then
+            local resolved = walk(parent, depth + 1)
+            if resolved ~= nil then
+                return resolved
+            end
+        end
+        return nil
+    end
+    return walk(entity, 0)
+end
+
+function Utils.AddTearFlag(tear, flags)
+    if tear == nil or flags == nil then
+        return false
+    end
+    if type(tear.AddTearFlags) == "function" then
+        local ok = pcall(tear.AddTearFlags, tear, flags)
+        if ok then
+            return true
+        end
+    end
+    local ok = pcall(function()
+        if tear.TearFlags == nil then
+            tear.TearFlags = flags
+        else
+            tear.TearFlags = tear.TearFlags | flags
+        end
+    end)
+    return ok == true
+end
+
 function Utils.HasRelic(player, relicKey, Registry)
     if player == nil or type(relicKey) ~= "string" or relicKey == "" then
         return false, nil

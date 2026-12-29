@@ -24,6 +24,7 @@ local MODULES_TO_CLEAR = {
     "scripts.core.compat",
     "scripts.core.registry",
     "scripts.core.save_manager",
+    "scripts.core.base_stats",
     "scripts.core.pool_manager",
     "scripts.core.altar_manager",
     "scripts.core.q5_vfx",
@@ -531,6 +532,8 @@ return {
         holder:AddCollectible(judasDef.itemId, 0, true)
         holder:AddCollectible(blueDef.itemId, 0, true)
         holder:AddCollectible(samsonDef.itemId, 0, true)
+        -- Pin soulHearts after Option A BaseStats grants (+1 black heart, +2 soul hearts) so Blue Baby tests exact 4-soul-heart 1.48x scaling.
+        holder._soulHearts = 8
 
         -- Guarantee Judas crit (3 deals -> 1.95x) and suppress Blue Baby frost split burst
         SaveManager.GetRelicData(holder, "judas").betrayalDeals = 3

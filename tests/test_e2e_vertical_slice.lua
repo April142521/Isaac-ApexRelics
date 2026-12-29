@@ -8,6 +8,7 @@ local MODULES_TO_CLEAR = {
     "scripts.core.compat",
     "scripts.core.registry",
     "scripts.core.save_manager",
+    "scripts.core.base_stats",
     "scripts.core.pool_manager",
     "scripts.core.altar_manager",
     "scripts.core.q5_vfx",

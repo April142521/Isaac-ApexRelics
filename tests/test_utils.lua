@@ -339,4 +339,109 @@ return {
         require("main")
         assert(ApexRelics.Ctx ~= nil and ApexRelics.Ctx.Utils == Utils, "Expected main.lua to expose ctx.Utils")
     end,
+
+    test_resolve_owner_player_walks_tear_familiar_and_returns_nil_for_enemies = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_LILITH)
+        local incubus = T.SpawnFamiliar(FamiliarVariant.INCUBUS, 0, Vector(300, 280), player)
+        local tear = T.SpawnTear(incubus.Position, Vector(8, 0), incubus)
+        local enemy = T.AddEnemy(EntityType.ENTITY_GAPER, 0, Vector(200, 200), 20)
+        local enemyProj = T.SpawnProjectile(enemy.Position, Vector(-4, 0), enemy)
+
+        assert(Utils.ResolveOwnerPlayer(player) == player, "Direct player should resolve to self")
+        assert(Utils.ResolveOwnerPlayer(incubus) == player, "Familiar should resolve to familiar.Player")
+        assert(Utils.ResolveOwnerPlayer(tear) == player, "Tear spawned by Incubus should resolve to player")
+        assert(Utils.ResolveOwnerPlayer(enemy) == nil, "Hostile enemy must resolve to nil")
+        assert(Utils.ResolveOwnerPlayer(enemyProj) == nil, "Enemy projectile must resolve to nil")
+        assert(Utils.ResolveOwnerPlayer(nil) == nil, "nil must resolve to nil")
+
+        -- Depth cap guard (cyclic parent must not infinite-loop)
+        local cycleA = {}
+        local cycleB = { Parent = cycleA }
+        cycleA.Parent = cycleB
+        assert(Utils.ResolveOwnerPlayer(cycleA) == nil, "Cyclic parent chain must safely return nil")
+    end,
+
+    test_add_tear_flag_supports_method_and_plain_bitmask = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+        local Utils = loadFresh("scripts.core.utils")
+
+        local player = T.CreatePlayer(PlayerType.PLAYER_ISAAC)
+        local tear = T.SpawnTear(player.Position, Vector(10, 0), player)
+        assert(Utils.AddTearFlag(tear, TearFlags.TEAR_HOMING | TearFlags.TEAR_PIERCING) == true)
+        assert(tear:HasTearFlags(TearFlags.TEAR_HOMING))
+        assert(tear:HasTearFlags(TearFlags.TEAR_PIERCING))
+
+        local plainTear = { TearFlags = TearFlags.TEAR_SPECTRAL }
+        assert(Utils.AddTearFlag(plainTear, TearFlags.TEAR_MIDAS) == true)
+        assert((plainTear.TearFlags & TearFlags.TEAR_SPECTRAL) == TearFlags.TEAR_SPECTRAL)
+        assert((plainTear.TearFlags & TearFlags.TEAR_MIDAS) == TearFlags.TEAR_MIDAS)
+
+        assert(Utils.AddTearFlag(nil, TearFlags.TEAR_HOMING) == false)
+        assert(Utils.AddTearFlag(tear, nil) == false)
+    end,
+
+    test_phase2b_mock_enums_innate_continue_reset_and_familiar_multiplier = function()
+        T.Reset(_G.__APEX_TEST_PROFILE or "1.0.12e")
+
+        assert(CollectibleType.COLLECTIBLE_DEEP_POCKETS == 416)
+        assert(FamiliarVariant.INCUBUS == 80)
+        assert(FamiliarVariant.WISP == 206)
+        assert(FamiliarVariant.TWISTED_BABY == 235)
+        assert(FamiliarVariant.ITEM_WISP == 237)
+        assert(EffectVariant.BLACK_HOLE == 107)
+        assert(EffectVariant.CRACK_THE_SKY == 19)
+        assert(LaserVariant.LIGHT_BEAM == 5)
+        assert(TearVariant.BONE == 29)
+        assert(TearFlags.TEAR_LIGHT_FROM_HEAVEN ~= nil and TearFlags.TEAR_LIGHT_FROM_HEAVEN ~= 0)
+        assert(TearFlags.TEAR_MIDAS ~= nil and TearFlags.TEAR_MIDAS ~= 0)
+        assert(TearFlags.TEAR_RIFT ~= nil and TearFlags.TEAR_RIFT ~= 0)
+        assert(SoundEffect.SOUND_BONE_SNAP == 462)
+        assert(SoundEffect.SOUND_BLACK_POOF == 80)
+        assert(SoundEffect.SOUND_LIGHTBOLT == 172)
+        assert(SoundEffect.SOUND_PENNYPICKUP == 234)
+
+        assert(ModCallbacks.MC_PRE_PLAYER_APPLY_INNATE_COLLECTIBLE_NUM == 1092)
+        assert(ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER == 1225)
+        assert(ModCallbacks.MC_POST_FAMILIAR_FIRE_PROJECTILE == 1252)
+        assert(ModCallbacks.MC_POST_FIRE_BONE_CLUB == 1254)
+        assert(ModCallbacks.MC_PRE_PICKUP_VOIDED == 1265)
+        assert(ModCallbacks.MC_PICKUP_GET_COIN_VALUE == 1250)
+        assert(ModCallbacks.MC_POST_PICKUP_COLLISION == 1239)
+        assert(ModCallbacks.MC_PRE_PLAYER_TRIGGER_ROOM_CLEAR == 1069)
+
+        -- Deep Pockets via innate collectible raises GetMaxCoins() from 99 to 999
+        local keeper = T.CreatePlayer(PlayerType.PLAYER_KEEPER, { coins = 50 })
+        assert(keeper:GetMaxCoins() == 99)
+        keeper:AddCoins(100)
+        assert(keeper:GetNumCoins() == 99)
+
+        keeper:AddInnateCollectible(CollectibleType.COLLECTIBLE_DEEP_POCKETS, 1)
+        assert(keeper:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 1)
+        assert(keeper:HasCollectible(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == true)
+        assert(keeper:GetMaxCoins() == 999)
+        keeper:AddCoins(500)
+        assert(keeper:GetNumCoins() == 599)
+
+        -- Simulated Save & Continue clears innate collectibles (mirroring rgon_changelog.txt)
+        T.FireCallback(ModCallbacks.MC_POST_GAME_STARTED, nil, true)
+        assert(keeper:GetInnateCollectibleNum(CollectibleType.COLLECTIBLE_DEEP_POCKETS) == 0)
+        assert(keeper:GetMaxCoins() == 99)
+
+        -- Familiar multiplier chains numeric return values across callbacks
+        local mod = RegisterMod("Phase2BMockTest", 1)
+        mod:AddCallback(ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER, function(_, _fam, mult)
+            return mult * 2.0
+        end)
+        mod:AddCallback(ModCallbacks.MC_EVALUATE_FAMILIAR_MULTIPLIER, function(_, _fam, mult)
+            return mult * 1.35
+        end)
+        local fam = T.SpawnFamiliar(FamiliarVariant.INCUBUS, 0, Vector(300, 260), keeper)
+        local chained = T.TriggerFamiliarMultiplier(fam)
+        assert(approxEqual(chained, 2.7, 1e-4), "Expected chained multiplier 2.7, got " .. tostring(chained))
+        fam:InvalidateCachedMultiplier()
+        assert(approxEqual(fam:GetMultiplier(), 2.7, 1e-4))
+    end,
 }

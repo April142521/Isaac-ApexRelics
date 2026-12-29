@@ -16,6 +16,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SECRET", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 1,
+        baseStats = { tears = 0.5, luck = 1 },
     },
     {
         index = 2,
@@ -29,6 +30,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 1,
+        baseStats = { speed = 0.25, maxHearts = 2 },
     },
     {
         index = 3,
@@ -42,6 +44,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SHOP", "POOL_SECRET" },
         costArchetype = "wealth",
         phase = 2,
+        baseStats = { luck = 2, range = 1.5 },
     },
     {
         index = 4,
@@ -55,6 +58,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_SHOP" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { tears = 0.5, speed = 0.15, blackHearts = 2 },
     },
     {
         index = 5,
@@ -68,6 +72,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_SECRET" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { soulHearts = 4, tears = 0.5 },
     },
     {
         index = 6,
@@ -81,6 +86,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_CURSE" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { damage = 1.0, tears = 0.5, speed = 0.15 },
     },
     {
         index = 7,
@@ -94,6 +100,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_TREASURE", "POOL_CURSE" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { tears = 0.5, maxHearts = 2 },
     },
     {
         index = 8,
@@ -107,6 +114,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_SECRET" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { range = 2.0, tears = 0.5 },
     },
     {
         index = 9,
@@ -120,6 +128,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_SECRET" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { damage = 0.8, tears = 0.5, speed = 0.15 },
     },
     {
         index = 10,
@@ -133,6 +142,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SECRET", "POOL_PLANETARIUM" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { damage = 0.8, tears = 0.4, speed = 0.15 },
     },
     {
         index = 11,
@@ -146,6 +156,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_DEVIL" },
         costArchetype = "fragile",
         phase = 1,
+        baseStats = { speed = 0.20, tears = 0.6, luck = 1 },
     },
     {
         index = 12,
@@ -159,6 +170,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { tears = 0.6, speed = 0.15 },
     },
     {
         index = 13,
@@ -172,6 +184,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SHOP", "POOL_SECRET" },
         costArchetype = "wealth",
         phase = 2,
+        baseStats = { tears = 0.6, speed = 0.15 },
     },
     {
         index = 14,
@@ -185,6 +198,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_PLANETARIUM", "POOL_SECRET" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { damage = 1.0, tears = 0.5 },
     },
     {
         index = 15,
@@ -198,6 +212,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_CURSE", "POOL_SECRET" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { damage = 1.0, tears = 0.5, boneHearts = 1 },
     },
     {
         index = 16,
@@ -211,6 +226,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_LIBRARY" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { tears = 0.5, speed = 0.15, maxHearts = 2 },
     },
     {
         index = 17,
@@ -224,6 +240,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 2,
+        baseStats = { speed = 0.15, tears = 0.5, damage = 0.8 },
     },
 
     -- Tainted Characters (18-34)
@@ -239,6 +256,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SECRET", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 1,
+        baseStats = { damage = 0.8, tears = 0.5, luck = 1 },
     },
     {
         index = 19,
@@ -252,6 +270,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_DEVIL" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { speed = 0.25, maxHearts = 2 },
     },
     {
         index = 20,
@@ -265,6 +284,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SECRET", "POOL_SHOP" },
         costArchetype = "standard",
         phase = 1,
+        baseStats = { speed = 0.15, tears = 0.5, luck = 2 },
     },
     {
         index = 21,
@@ -278,6 +298,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_CURSE" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { damage = 0.8, speed = 0.20, blackHearts = 2 },
     },
     {
         index = 22,
@@ -291,6 +312,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SECRET", "POOL_CURSE" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { soulHearts = 4, tears = 0.5, speed = 0.15 },
     },
     {
         index = 23,
@@ -304,6 +326,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_CURSE" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { tears = 0.6, damage = 0.8, maxHearts = 2 },
     },
     {
         index = 24,
@@ -317,6 +340,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_CURSE", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { speed = 0.20, tears = 0.5, damage = 0.8 },
     },
     {
         index = 25,
@@ -330,6 +354,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_SECRET" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { range = 2.0, tears = 0.5, speed = 0.15 },
     },
     {
         index = 26,
@@ -343,6 +368,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_DEVIL", "POOL_PLANETARIUM" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { damage = 0.8, tears = 0.5, speed = 0.15 },
     },
     {
         index = 27,
@@ -356,6 +382,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SECRET", "POOL_ULTRA_SECRET" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { damage = 1.0, tears = 0.5, luck = 1 },
     },
     {
         index = 28,
@@ -369,6 +396,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_DEVIL", "POOL_SECRET" },
         costArchetype = "fragile",
         phase = 1,
+        baseStats = { speed = 0.20, tears = 0.6, luck = 1 },
     },
     {
         index = 29,
@@ -382,6 +410,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { damage = 1.0, tears = 0.5, speed = 0.15 },
     },
     {
         index = 30,
@@ -395,6 +424,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_SHOP", "POOL_SECRET" },
         costArchetype = "wealth",
         phase = 3,
+        baseStats = { tears = 0.6, speed = 0.20 },
     },
     {
         index = 31,
@@ -408,6 +438,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_PLANETARIUM" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { damage = 1.0, tears = 0.5, speed = 0.15 },
     },
     {
         index = 32,
@@ -421,6 +452,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_CURSE", "POOL_TREASURE" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { speed = 0.20, damage = 1.0, boneHearts = 1 },
     },
     {
         index = 33,
@@ -434,6 +466,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_ANGEL", "POOL_SECRET", "POOL_LIBRARY" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { damage = 0.8, tears = 0.5, soulHearts = 4 },
     },
     {
         index = 34,
@@ -447,6 +480,7 @@ local RAW_DEFS = {
         poolNames = { "POOL_DEVIL", "POOL_CURSE", "POOL_SECRET" },
         costArchetype = "standard",
         phase = 3,
+        baseStats = { speed = 0.25, tears = 0.5, damage = 0.8 },
     },
 }
 
@@ -468,6 +502,7 @@ for i, raw in ipairs(RAW_DEFS) do
         pools = {},
         costArchetype = raw.costArchetype,
         phase = raw.phase,
+        baseStats = raw.baseStats,
         itemId = -1,
     }
     entries[i] = def

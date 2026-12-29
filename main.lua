@@ -82,6 +82,7 @@ end
 
 local Registry = require("scripts.core.registry")
 local SaveManager = require("scripts.core.save_manager")
+local BaseStats = require("scripts.core.base_stats")
 local Q5Vfx = require("scripts.core.q5_vfx")
 local PoolManager = require("scripts.core.pool_manager")
 local AltarManager = require("scripts.core.altar_manager")
@@ -93,6 +94,7 @@ local ctx = {
     Compat = Compat,
     Registry = Registry,
     SaveManager = SaveManager,
+    BaseStats = BaseStats,
     Q5Vfx = Q5Vfx,
     PoolManager = PoolManager,
     Utils = Utils,
@@ -136,6 +138,7 @@ end
 -- Ordered core initialization
 Registry.ResolveItemIds()
 SaveManager.Init(mod)
+BaseStats.Init(mod, ctx)
 Q5Vfx.Init(mod)
 PoolManager.Init(mod, { onRelicCollected = onRelicCollected })
 AltarManager.Init(mod, { onRelicCollected = onAltarRelicCollected })

@@ -3,6 +3,7 @@
 local Registry = require("scripts.core.registry")
 local SaveManager = require("scripts.core.save_manager")
 local AltarManager = require("scripts.core.altar_manager")
+local BaseStats = require("scripts.core.base_stats")
 
 local EIDIntegration = {}
 
@@ -342,8 +343,16 @@ function EIDIntegration.Init(_mod)
                 local text = DESCRIPTIONS[def.key]
                 local enBody = (text and text.en) or def.subtitleEN
                 local cnBody = (text and text.cn) or def.subtitleCN
-                EID:addCollectible(def.itemId, "{{ApexQ5}} " .. enBody, def.nameEN, "en_us")
-                EID:addCollectible(def.itemId, "{{ApexQ5}} " .. cnBody, def.nameCN, "zh_cn")
+                local enStats = BaseStats.FormatSummary(def.baseStats, "en")
+                local cnStats = BaseStats.FormatSummary(def.baseStats, "cn")
+                local enDesc = (enStats ~= "")
+                    and ("{{ApexQ5}} {{ColorLime}}" .. enStats .. "{{CR}}#" .. enBody)
+                    or ("{{ApexQ5}} " .. enBody)
+                local cnDesc = (cnStats ~= "")
+                    and ("{{ApexQ5}} {{ColorLime}}" .. cnStats .. "{{CR}}#" .. cnBody)
+                    or ("{{ApexQ5}} " .. cnBody)
+                EID:addCollectible(def.itemId, enDesc, def.nameEN, "en_us")
+                EID:addCollectible(def.itemId, cnDesc, def.nameCN, "zh_cn")
             end
         end
     end

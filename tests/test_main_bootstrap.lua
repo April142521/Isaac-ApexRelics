@@ -5,6 +5,7 @@ local CORE_MODULES = {
     "scripts.core.compat",
     "scripts.core.registry",
     "scripts.core.save_manager",
+    "scripts.core.base_stats",
     "scripts.core.pool_manager",
     "scripts.core.altar_manager",
     "scripts.core.q5_vfx",
@@ -185,6 +186,13 @@ return {
             return origSaveInit(...)
         end
 
+        local BaseStats = require("scripts.core.base_stats")
+        local origBaseStatsInit = BaseStats.Init
+        BaseStats.Init = function(...)
+            table.insert(order, "BaseStats.Init")
+            return origBaseStatsInit(...)
+        end
+
         local Q5Vfx = require("scripts.core.q5_vfx")
         local origVfxInit = Q5Vfx.Init
         Q5Vfx.Init = function(...)
@@ -225,6 +233,7 @@ return {
         local expectedOrder = {
             "Registry.ResolveItemIds",
             "SaveManager.Init",
+            "BaseStats.Init",
             "Q5Vfx.Init",
             "PoolManager.Init",
             "AltarManager.Init",
