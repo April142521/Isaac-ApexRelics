@@ -814,42 +814,35 @@ def generate_altar_base_assets() -> None:
 
 
 def generate_q5_badge_assets() -> None:
-    """Crisp 16x16 [Q5] gold-violet badge for EID."""
-    img = Image.new("RGBA", (16, 16), C_NONE)
-    d = ImageDraw.Draw(img)
-    # Beveled violet badge with gold frame
-    px_rect(d, 1, 2, 14, 13, C_OUT)
-    px_rect(d, 2, 2, 13, 13, C_GM)
-    px_rect(d, 1, 3, 14, 12, C_GM)
-    px_rect(d, 2, 3, 13, 12, C_VD)
-    # Top bright gold highlight
-    px_rect(d, 2, 2, 13, 2, C_GL)
-    px_set(img, [(2, 3), (13, 3)], C_VL)
-    # Pixel glyph 'Q' (cols 3..7, rows 5..10)
-    q_pts = [
-        (4, 5), (5, 5), (6, 5),
-        (3, 6), (7, 6),
-        (3, 7), (7, 7),
-        (3, 8), (5, 8), (7, 8),
-        (4, 9), (5, 9), (6, 9),
-        (7, 10),
+    """Crisp 10x10 Quality 5 shield matching EID Quality0-4 geometry and top-left pivot."""
+    img = Image.new("RGBA", (10, 10), C_NONE)
+    palette = {
+        ".": (0, 0, 0, 0),
+        ":": (9, 0, 1, 255),        # Exact EID Quality0-4 dark outline & digit ink
+        "#": (255, 224, 130, 255),  # Radiant golden top bevel highlight
+        "@": (255, 86, 94, 255),    # Luminous mythic crimson shield body
+        "*": (194, 24, 58, 255),    # Deep ruby bottom bevel & digit drop-shadow
+    }
+    rows = [
+        "..........",
+        ".:::::::..",
+        ":#######:.",
+        ":#@:::@#:.",
+        ":@@:*@@@:.",
+        ":@@:::@@:.",
+        ":*@@*:@*:.",
+        ".:*:::*:..",
+        "..:***:...",
+        "...:::....",
     ]
-    # Pixel glyph '5' (cols 9..12, rows 5..10)
-    five_pts = [
-        (9, 5), (10, 5), (11, 5), (12, 5),
-        (9, 6),
-        (9, 7), (10, 7), (11, 7),
-        (12, 8),
-        (12, 9),
-        (9, 10), (10, 10), (11, 10),
-    ]
-    px_set(img, q_pts, C_GP)
-    px_set(img, five_pts, C_GL)
+    for y, row in enumerate(rows):
+        for x, ch in enumerate(row):
+            img.putpixel((x, y), palette[ch])
     img.save(UI_DIR / "apex_q5_badge.png")
 
     anm2 = """<?xml version="1.0" encoding="UTF-8"?>
 <AnimatedActor>
-  <Info CreatedBy="ApexRelics" CreatedOn="2026-12-27" Version="1" Fps="30"/>
+  <Info CreatedBy="ApexRelics" CreatedOn="2026-12-29" Version="1" Fps="30"/>
   <Content>
     <Spritesheets>
       <Spritesheet Path="apex_q5_badge.png" Id="0"/>
@@ -867,7 +860,7 @@ def generate_q5_badge_assets() -> None:
       </RootAnimation>
       <LayerAnimations>
         <LayerAnimation LayerId="0" Visible="true">
-          <Frame XPosition="0" YPosition="0" XPivot="8" YPivot="8" XCrop="0" YCrop="0" Width="16" Height="16" XScale="100" YScale="100" Delay="1" Visible="true" RedTint="255" GreenTint="255" BlueTint="255" AlphaTint="255" RedOffset="0" GreenOffset="0" BlueOffset="0" Rotation="0" Interpolated="false"/>
+          <Frame XPosition="0" YPosition="0" XPivot="0" YPivot="0" XCrop="0" YCrop="0" Width="10" Height="10" XScale="100" YScale="100" Delay="1" Visible="true" RedTint="255" GreenTint="255" BlueTint="255" AlphaTint="255" RedOffset="0" GreenOffset="0" BlueOffset="0" Rotation="0" Interpolated="false"/>
         </LayerAnimation>
       </LayerAnimations>
       <NullAnimations/>

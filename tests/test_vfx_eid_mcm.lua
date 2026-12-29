@@ -29,6 +29,13 @@ local function installMockEID(lang)
         _collectibles = {},
         _modifiers = {},
         _lang = lang or "en_us",
+        QualityToLocustDamageMultiplier = {
+            [0] = 0.5,
+            [1] = 0.75,
+            [2] = 1,
+            [3] = 1.5,
+            [4] = 2,
+        },
     }
     function eid:getLanguage()
         return self._lang
@@ -268,13 +275,22 @@ return {
         local EIDIntegration = loadFresh("scripts.core.eid_integration")
         EIDIntegration.Init(mod)
 
+        local q5Icon = eid._icons["Quality5"]
+        assert(q5Icon ~= nil, "Expected Quality5 icon registration for EID title quality badge")
+        assert(q5Icon.animName == "Idle", "Expected Idle animation")
+        assert(q5Icon.animFrame == 0, "Expected frame 0")
+        assert(q5Icon.width == 10 and q5Icon.height == 10, "Expected 10x10 icon size matching EID Quality0-4")
+        assert(q5Icon.leftOffset == 0 and q5Icon.topOffset == 0, "Expected 0,0 offsets matching EID Quality0-4")
+        assert(q5Icon.sprite ~= nil and q5Icon.sprite:GetFilename() == "gfx/ui/apex_q5_badge.anm2", "Expected badge sprite loaded")
+
         local icon = eid._icons["ApexQ5"]
         assert(icon ~= nil, "Expected ApexQ5 icon registration")
-        assert(icon.animName == "Idle", "Expected Idle animation")
-        assert(icon.animFrame == 0, "Expected frame 0")
-        assert(icon.width == 16 and icon.height == 16, "Expected 16x16 icon size")
-        assert(type(icon.leftOffset) == "number" and type(icon.topOffset) == "number", "Expected numeric EID offsets before sprite")
+        assert(icon.width == 10 and icon.height == 10, "Expected 10x10 ApexQ5 icon size")
+        assert(icon.leftOffset == 0 and icon.topOffset == 0, "Expected 0,0 ApexQ5 offsets")
         assert(icon.sprite ~= nil and icon.sprite:GetFilename() == "gfx/ui/apex_q5_badge.anm2", "Expected badge sprite loaded")
+
+        assert(eid.QualityToLocustDamageMultiplier[5] == 2,
+            "Expected QualityToLocustDamageMultiplier[5] populated for Rep+ Abyss safety")
 
         local all = Registry.GetAll()
         assert(#all == 34, "Expected 34 relics")
@@ -286,11 +302,31 @@ return {
             local cnEntry = cnMap[def.itemId]
             assert(enEntry ~= nil and enEntry.name == def.nameEN, "Missing en_us entry for " .. def.key)
             assert(cnEntry ~= nil and cnEntry.name == def.nameCN, "Missing zh_cn entry for " .. def.key)
-            assert(enEntry.desc:find("{{ApexQ5}}", 1, true) ~= nil, "Expected {{ApexQ5}} prefix in en_us desc for " .. def.key)
-            assert(cnEntry.desc:find("{{ApexQ5}}", 1, true) ~= nil, "Expected {{ApexQ5}} prefix in zh_cn desc for " .. def.key)
+            assert(enEntry.desc:find("{{ApexQ5}}", 1, true) == nil, "Body en_us desc must NOT duplicate {{ApexQ5}} badge for " .. def.key)
+            assert(cnEntry.desc:find("{{ApexQ5}}", 1, true) == nil, "Body zh_cn desc must NOT duplicate {{ApexQ5}} badge for " .. def.key)
             assert(#enEntry.desc > 20, "Expected substantive en_us description for " .. def.key)
             assert(#cnEntry.desc > 20, "Expected substantive zh_cn description for " .. def.key)
         end
+
+        local q5Mod = eid._modifiers["ApexRelicsQuality5"]
+        assert(q5Mod ~= nil, "Expected ApexRelicsQuality5 modifier")
+        local genesis = Registry.GetByKey("isaac")
+        local apexDescObj = {
+            ObjType = EntityType.ENTITY_PICKUP,
+            ObjVariant = PickupVariant.PICKUP_COLLECTIBLE,
+            ObjSubType = genesis.itemId,
+            Quality = 4,
+            Description = "Base",
+        }
+        assert(q5Mod.cond(apexDescObj) == true, "ApexRelicsQuality5 must match Apex relics even when Entity is nil")
+        q5Mod.mod(apexDescObj)
+        assert(apexDescObj.Quality == 5, "ApexRelicsQuality5 must set descObj.Quality = 5")
+        assert(q5Mod.cond({
+            ObjType = EntityType.ENTITY_PICKUP,
+            ObjVariant = PickupVariant.PICKUP_COLLECTIBLE,
+            ObjSubType = CollectibleType.COLLECTIBLE_SAD_ONION,
+            Quality = 3,
+        }) == false, "ApexRelicsQuality5 must ignore non-Apex collectibles")
 
         assert(eid._modifiers["ApexRelicsAltarCost"] ~= nil, "Expected ApexRelicsAltarCost modifier")
     end,

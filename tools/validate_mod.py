@@ -18,7 +18,7 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 REQUIRED_EFFECT_PAIRS = [
     ("resources/gfx/effects/apex_q5_aura.png", "resources/gfx/effects/apex_q5_aura.anm2", None),
     ("resources/gfx/effects/apex_altar_base.png", "resources/gfx/effects/apex_altar_base.anm2", None),
-    ("resources/gfx/ui/apex_q5_badge.png", "resources/gfx/ui/apex_q5_badge.anm2", (16, 16)),
+    ("resources/gfx/ui/apex_q5_badge.png", "resources/gfx/ui/apex_q5_badge.anm2", (10, 10)),
 ]
 
 REQUIRED_WAVS = [

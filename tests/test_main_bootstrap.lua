@@ -290,7 +290,9 @@ return {
 
         require("main")
 
+        assert(eid._icons["Quality5"] ~= nil, "Expected EID Quality5 icon registered")
         assert(eid._icons["ApexQ5"] ~= nil, "Expected EID ApexQ5 icon registered")
+        assert(eid._modifiers["ApexRelicsQuality5"] ~= nil, "Expected EID Quality5 modifier registered")
         assert(eid._modifiers["ApexRelicsAltarCost"] ~= nil, "Expected EID altar cost modifier registered")
         local enMap = eid._collectibles["en_us"] or {}
         local cnMap = eid._collectibles["zh_cn"] or {}

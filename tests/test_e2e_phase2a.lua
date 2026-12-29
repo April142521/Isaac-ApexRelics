@@ -323,9 +323,9 @@ return {
 
             local enEntry = eid._collectibles["en_us"] and eid._collectibles["en_us"][def.itemId]
             local cnEntry = eid._collectibles["zh_cn"] and eid._collectibles["zh_cn"][def.itemId]
-            assert(enEntry ~= nil and enEntry.name == def.nameEN and enEntry.desc:find("{{ApexQ5}}", 1, true) ~= nil,
+            assert(enEntry ~= nil and enEntry.name == def.nameEN and #enEntry.desc > 20,
                 case.key .. ": missing or invalid EN EID entry")
-            assert(cnEntry ~= nil and cnEntry.name == def.nameCN and cnEntry.desc:find("{{ApexQ5}}", 1, true) ~= nil,
+            assert(cnEntry ~= nil and cnEntry.name == def.nameCN and #cnEntry.desc > 20,
                 case.key .. ": missing or invalid CN EID entry")
 
             -- Cross-character pool guard: foreign Apex IDs never leak through GetCollectible or pedestal ascension.

@@ -8,7 +8,9 @@ local BaseStats = require("scripts.core.base_stats")
 local EIDIntegration = {}
 
 local BADGE_ANM2 = "gfx/ui/apex_q5_badge.anm2"
+local QUALITY5_ICON_NAME = "Quality5"
 local ICON_NAME = "ApexQ5"
+local QUALITY_MODIFIER_NAME = "ApexRelicsQuality5"
 local MODIFIER_NAME = "ApexRelicsAltarCost"
 
 local DESCRIPTIONS = {
@@ -284,6 +286,28 @@ function EIDIntegration.GetAltarCostLine(costPlan, lang)
         or "{{ApexQ5}} Apex Altar: Free (trial complete)"
 end
 
+local function registerQuality5Modifier()
+    if type(EID.addDescriptionModifier) ~= "function" then
+        return
+    end
+    EID:addDescriptionModifier(
+        QUALITY_MODIFIER_NAME,
+        function(descObj)
+            if type(descObj) ~= "table" then
+                return false
+            end
+            if descObj.ObjType ~= EntityType.ENTITY_PICKUP or descObj.ObjVariant ~= PickupVariant.PICKUP_COLLECTIBLE then
+                return false
+            end
+            return Registry.IsApexRelic(descObj.ObjSubType)
+        end,
+        function(descObj)
+            descObj.Quality = 5
+            return descObj
+        end
+    )
+end
+
 local function registerAltarModifier()
     if type(EID.addDescriptionModifier) ~= "function" then
         return
@@ -333,8 +357,13 @@ function EIDIntegration.Init(_mod)
     badgeSprite = nil
     local sprite = loadBadgeSprite()
     if type(EID.addIcon) == "function" and sprite ~= nil then
-        -- Real EID API takes 8 arguments: (shortcut, anim, frame, width, height, leftOffset, topOffset, sprite).
-        EID:addIcon(ICON_NAME, "Idle", 0, 16, 16, 0, 0, sprite)
+        -- Match EID's native Quality0-4 inline icon spec (10x10, offset 0,0) so
+        -- EID's title bar renders "Item Name - {{Quality5}}" right in place of Quality 4.
+        EID:addIcon(QUALITY5_ICON_NAME, "Idle", 0, 10, 10, 0, 0, sprite)
+        EID:addIcon(ICON_NAME, "Idle", 0, 10, 10, 0, 0, sprite)
+    end
+    if type(EID.QualityToLocustDamageMultiplier) == "table" and EID.QualityToLocustDamageMultiplier[5] == nil then
+        EID.QualityToLocustDamageMultiplier[5] = EID.QualityToLocustDamageMultiplier[4] or 2
     end
 
     if type(EID.addCollectible) == "function" then
@@ -346,17 +375,18 @@ function EIDIntegration.Init(_mod)
                 local enStats = BaseStats.FormatSummary(def.baseStats, "en")
                 local cnStats = BaseStats.FormatSummary(def.baseStats, "cn")
                 local enDesc = (enStats ~= "")
-                    and ("{{ApexQ5}} {{ColorLime}}" .. enStats .. "{{CR}}#" .. enBody)
-                    or ("{{ApexQ5}} " .. enBody)
+                    and ("{{ColorLime}}" .. enStats .. "{{CR}}#" .. enBody)
+                    or enBody
                 local cnDesc = (cnStats ~= "")
-                    and ("{{ApexQ5}} {{ColorLime}}" .. cnStats .. "{{CR}}#" .. cnBody)
-                    or ("{{ApexQ5}} " .. cnBody)
+                    and ("{{ColorLime}}" .. cnStats .. "{{CR}}#" .. cnBody)
+                    or cnBody
                 EID:addCollectible(def.itemId, enDesc, def.nameEN, "en_us")
                 EID:addCollectible(def.itemId, cnDesc, def.nameCN, "zh_cn")
             end
         end
     end
 
+    registerQuality5Modifier()
     registerAltarModifier()
 end
 
