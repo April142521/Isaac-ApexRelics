@@ -41,6 +41,7 @@ local function defaultRunState()
         players = {},
         unpaidAltars = {},
         naturalPedestals = {},
+        edenChoices = {},
     }
 end
 
@@ -98,6 +99,31 @@ local function sanitizePedestalMap(rawMap)
     return out
 end
 
+local function sanitizeEdenChoices(rawMap)
+    local out = {}
+    if type(rawMap) ~= "table" then
+        return out
+    end
+    for seedKey, entry in pairs(rawMap) do
+        if type(seedKey) == "string" and seedKey ~= "" and type(entry) == "table" then
+            if type(entry.slotKey) == "string" and entry.slotKey ~= ""
+                and type(entry.choice) == "string" and entry.choice ~= ""
+                and type(entry.groupId) == "string" and entry.groupId ~= ""
+                and type(entry.itemId) == "number" and entry.itemId > 0 then
+                out[seedKey] = {
+                    slotKey = entry.slotKey,
+                    choice = entry.choice,
+                    itemId = math.floor(entry.itemId),
+                    groupId = entry.groupId,
+                    floorKey = type(entry.floorKey) == "string" and entry.floorKey or "",
+                    label = type(entry.label) == "string" and entry.label or "",
+                }
+            end
+        end
+    end
+    return out
+end
+
 local function sanitizeRunState(raw)
     local clean = defaultRunState()
     if type(raw) ~= "table" then
@@ -117,6 +143,7 @@ local function sanitizeRunState(raw)
     end
     clean.unpaidAltars = sanitizePedestalMap(raw.unpaidAltars)
     clean.naturalPedestals = sanitizePedestalMap(raw.naturalPedestals)
+    clean.edenChoices = sanitizeEdenChoices(raw.edenChoices)
     return clean
 end
 
@@ -186,6 +213,9 @@ local function ensureState()
     end
     if type(runState.naturalPedestals) ~= "table" then
         runState.naturalPedestals = {}
+    end
+    if type(runState.edenChoices) ~= "table" then
+        runState.edenChoices = {}
     end
 end
 
@@ -304,6 +334,7 @@ local function onUseRKey(_)
     runState.altarSpawned = false
     runState.unpaidAltars = {}
     runState.naturalPedestals = {}
+    runState.edenChoices = {}
     for _, pState in pairs(runState.players) do
         if type(pState) == "table" then
             if pState.collected then
