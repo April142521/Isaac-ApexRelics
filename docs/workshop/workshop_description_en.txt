@@ -1,0 +1,67 @@
+[h1]Apex Relics — 34 Character-Exclusive Quality 5 Relics[/h1]
+
+[b]34 bespoke Quality 5 soulbound passive relics — one signature endgame relic crafted specifically for every Normal (17) and Tainted (17) character in The Binding of Isaac![/b]
+
+[h2][!] Requirements & Compatibility[/h2]
+[list]
+[*][b][u]Requires REPENTOGON[/u][/b]: Natively compatible with both [b]Repentance (v1.7.9b + REPENTOGON 1.0.12e)[/b] and [b]Repentance+ (REPENTOGON)[/b].
+[*][b]Highly Recommended[/b]: [b]External Item Descriptions (EID)[/b] for full EN/CN descriptions, native crimson-gold [b][5][/b] quality shield badge, and live Apex Altar cost previews.
+[*][b]Recommended[/b]: [b]Mod Config Menu Pure (MCM)[/b] to configure spawn rates (Low / Standard / High), toggle Mom's Apex Altar, and toggle the Awakening Giantbook.
+[/list]
+
+[h2]Key Features[/h2]
+[list]
+[*][b]34 / 34 Bespoke Mechanics[/b]: Every Normal and Tainted character receives a custom gameplay evolution tailored to their core identity, plus curated base stats.
+[*][b]Soulbound & Zero Pool Pollution[/b]: All 34 relics carry [i]tags="quest"[/i] with an empty static item pool — zero cross-character leaks, protected from D4/D100 rerolls, never takes one of T. Isaac's 8 slots, and never rerolls on T. Eden.
+[*][b]Natural Ascension + Mom's Apex Altar[/b]: Ultra-rare natural ascension in each character's thematic rare pools, plus a guaranteed [b]Apex Altar[/b] after Mom if you do not yet own your relic (dynamic non-lethal pricing; never sacrifices quest items).
+[*][b]Full Quality 5 Visuals & UI[/b]: Golden-violet pedestal aura, altar rune circle, Awakening Giantbook + custom SFX, native EID crimson-gold [b][5][/b] quality shield replacing vanilla Quality 4, and custom 16x16 [i]deathanm2[/i] icons for Pause Menu ("My Stuff!"), Death Screen, and Collection Page.
+[/list]
+
+[h2]Complete 34-Relic Catalog[/h2]
+[spoiler]
+[b]=== Normal Characters (#01 - #17) ===[/b]
+[list]
+[*][b]#01 Isaac — Genesis Die[/b]: Active rerolls permanently engrave stats by replaced quality; consecutive rerolls on a pedestal raise min quality; hitless Boss clears refund 3 charges.
+[*][b]#02 Magdalene — Chalice of Overflow[/b]: Pick up red hearts at full HP to stack permanent Sacred Blood; periodic crimson bullet-clearing rings; healing actives fire a room-wide wave.
+[*][b]#03 Cain — Loaded Signet[/b]: Doubles luck proc rates & scaling; flips negative pills/gambles/cards/chests positive; fires 2.5x Golden Signet tears with all tear effects & coin drops.
+[*][b]#04 Judas — Thirty Pieces[/b]: Marks Traitors each room for cursed silver coins & damage stacks; dual-track Devil/Black Market coin deals permanently boost crit & Devil chance.
+[*][b]#05 ??? — Crown of Asphyxia[/b]: Spawning/breaking poop emits asphyxia zones & empowered blue flies; every 3 broken poops condenses soul hearts or eternal flies; soul hearts grant piercing & frost-split.
+[*][b]#06 Eve — Core of the Forbidden[/b]: Voluntary half red heart spend spawns floor Crimson Ravens; 5+ ravens turn tears into piercing blood scythes; every 12 kills refunds half a red heart.
+[*][b]#07 Samson — Pillars of Gaza[/b]: Taking damage triggers a rock-breaking, bullet-clearing stun shockwave; Bloody Lust adds splitting stone shards; half of rage converts to permanent damage each floor.
+[*][b]#08 Azazel — Wings of Gehenna[/b]: Brimstone grants wing dash momentum & bullet-burning aura; hits apply Infernal Marks that detonate into cross-room chained Brimstone blasts on release.
+[*][b]#09 Lazarus — Shroud of Rebirth[/b]: Reviving restores the sacrificed container, permanently absorbs your highest stat, and fires a purifying ring; grants 1 non-lethal Shroud Shield per floor.
+[*][b]#10 Eden — Prime Seed[/b]: Compiles 2 temporary passives each floor (incl. Q3-Q4); beating the floor Boss spawns a 3-choice pedestal (keep A, keep B, or upward stat reforge).
+[*][b]#11 The Lost — Lantern of the Beyond[/b]: Spectral tears grow each pierce; Mantle intact fires an entry shockwave; breaking Mantle triggers 4s Spectral Fury (3 kills reforges Mantle).
+[*][b]#12 Lilith — Primeval Womb[/b]: Box of Friends copies persist 1 room as spectral echoes; all familiars inherit full tear effects + 1.35x damage; more familiars boost kill charge chance.
+[*][b]#13 Keeper — Midas Vault[/b]: 999 coin cap; held coins boost triple-shot damage & break fire rate soft cap; full-HP coin pickups load piercing Midas Gold Shells.
+[*][b]#14 Apollyon — Singularity Core[/b]: Void refines all-stats without wasting capped speed; every 2 items spawns a permanent mini black-hole orbital that pulls shots & echoes absorbed actives.
+[*][b]#15 The Forgotten — Marrow Resonance[/b]: Switching forms emits a bullet-clearing shockwave & Resonance stacks; inactive body assists automatically (deflecting swings / homing soul tears).
+[*][b]#16 Bethany — Codex of Seraphim[/b]: Virtue wisps gain 2x HP, shatter into homing holy beams & split; 8+ wisps fuse outer rings into uncapped shielded Seraph wisps.
+[*][b]#17 Jacob & Esau — Twinbound Knot[/b]: Links brothers with a combined-damage light chain, shares 50% tear effects, and grants 3s invincibility + double fire to the other brother on hit.
+[/list]
+
+[b]=== Tainted Characters (#18 - #34) ===[/b]
+[list]
+[*][b]#18 T. Isaac — Echoing Chest[/b]: Doesn't consume an 8-slot space; replacing passives at cap permanently engraves stats, and Q3-Q4 replacements spawn auto-firing echo stars.
+[*][b]#19 T. Magdalene — Ardour's Embrace[/b]: Hug damage scales massively with total red hearts; collisions extend i-frames & trigger heartbreak shockwaves; heavy Boss damage drops temp hearts.
+[*][b]#20 T. Cain — Philosopher's Crucible[/b]: Bag sweeps upgrade low-tier pickups; high-value crafts trigger Overclocked Alchemy without changing your target item, adding permanent stats & bonus drops.
+[*][b]#21 T. Judas — Nightfall Verdict[/b]: Dark Arts refunds 60-100% charge on kills or bullet absorption; damage buff decays half as fast; shadow echo slices again for 2x damage 1s later.
+[*][b]#22 T. ??? — Elemental Cesspool[/b]: Mixed poop types trigger elemental reactions (magma burst, holy beams, corrosive slow), granting 2 high-tier poops & a DPS surge.
+[*][b]#23 T. Eve — Crimson Brood[/b]: Blood clots gain hardening armor; Sumptorium recall triggers 8s Crimson Overdrive with giant splitting shots; first re-summoned clots upgrade to Royal Guards.
+[*][b]#24 T. Samson — Berserker's Jawbone[/b]: Every 3rd Berserk swing/throw fires a room-piercing shockwave & grants poise; normal tears carry jawbone shards; Berserk end keeps permanent stats.
+[*][b]#25 T. Azazel — Covenant of Hemoptysis[/b]: Hitting cursed foes upgrades Brimstone & refracts forked beams spreading curse; cursed kills leave corrosive mist that reapplies Hemoptysis.
+[*][b]#26 T. Lazarus — Hourglass of Duality[/b]: Mirrors freely to both forms; inactive side projects 35% damage & tears live; Flip grants 2s invincibility, room slow & 6s inherited tear effects.
+[*][b]#27 T. Eden — Glitch Kernel[/b]: Never rerolled; hit rerolls bias +1 quality higher (original pool first, high-tier fallback, never Breakfast) with bullet-clear pulse & non-lethal HP lock.
+[*][b]#28 T. Lost — Shattered Sanctity[/b]: Hitless clears stack Sanctity (Boss +3); 5-room streak drops a Holy Card; Mantle break spends half stacks for a room-wide Smite + 3s invincibility.
+[*][b]#29 T. Lilith — Umbilical Scourge[/b]: Consecutive Gello whip hits stack Whip Rhythm for damage, reach & bullet clearing; every 5th hit unleashes a 2.5x Twin-Whip Cross Slash with pit-safe pull.
+[*][b]#30 T. Keeper — Sovereign Black Card[/b]: Shop purchases stack +5% dmg & +0.2 tears with 35% cashback; adds a high-tier shop slot; 5 timed coins trigger a 5s 6-shot golden barrage.
+[*][b]#31 T. Apollyon — Plague of the Abyss[/b]: Abyss spawns 1-3 mutated locusts by quality (bomb/arc/frost/split/laser); every 6 locust kills hatches a floor Worker Locust.
+[*][b]#32 T. Forgotten — Meteoric Ossuary[/b]: Thrown skeleton gains speed, piercing & distance-scaled bone meteor shockwaves; catching triggers 3s Throw Frenzy with automatic ricochets.
+[*][b]#33 T. Bethany — Seal of Solomon[/b]: Lemegeton wisps heal each room with a 1-hit ward; every 3 broken wisps fuse into an immortal Solomon Core Star; Lemegeton fires a full-team volley.
+[*][b]#34 T. Jacob — Chains of Reckoning[/b]: Released Dark Esau leaves hellfire trails, deals 2x charge damage & drops cooldown shards; once per floor Chain Parry rebounds & binds Esau for 3s.
+[/list]
+[/spoiler]
+
+[h2]Source Code & Feedback[/h2]
+Open-source on GitHub (MIT License). Bug reports, compatibility logs, and balance feedback are welcome:
+[url=https://github.com/April142521/Isaac-ApexRelics]https://github.com/April142521/Isaac-ApexRelics[/url]
